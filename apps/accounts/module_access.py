@@ -166,9 +166,15 @@ def explicitly_granted(request):
 def module_context(request):
     if not request.user.is_authenticated:
         return {}
+    from .navigation import grouped_navigation
+
     access = access_for(request.user)
+    levels = {key: access.get(key) for key in MODULES}
+    rule = request_rule(request)
     return {
-        "module_access": {key: access.get(key) for key in MODULES},
-        "module_nav": [{"url": reverse(mod.destination), "label": mod.label, "icon": mod.icon}
-                       for key, mod in MODULES.items() if mod.destination and access.allows(key)],
+        "module_access": levels,
+        "module_nav_groups": grouped_navigation(
+            MODULES, levels, current_module=rule[0] if rule else None,
+            current_view=getattr(request.resolver_match, "view_name", None),
+        ),
     }

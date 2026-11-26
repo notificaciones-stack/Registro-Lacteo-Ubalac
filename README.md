@@ -60,6 +60,8 @@ python manage.py makemigrations --check --dry-run
 
 ## Documentación
 
+- [Menú web y creación de perfiles](GUIA_MODULOS_Y_PERFILES.md)
+
 - [Arquitectura](docs/ARCHITECTURE.md)
 - [Seguridad](docs/SECURITY.md)
 - [Plan de entrega en 14 días](docs/PLAN_14_DIAS.md)

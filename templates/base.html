@@ -18,7 +18,7 @@
         <img class="ubalac-brand-logo" src="{% static 'img/ubalac-logo.jpg' %}" alt="Logo UBALAC">
         <span class="brand-copy"><strong>UBALAC</strong><small>Recepción de productos</small></span>
       </a>
-      <details class="mobile-menu"><summary><svg aria-hidden="true"><use href="{% static 'icons/modules.svg' %}#menu"></use></svg><span>Menú</span></summary><div class="mobile-menu-panel">{% include "includes/app_navigation.html" %}</div></details>
+      <details class="mobile-menu"><summary aria-label="Menú de operaciones"><svg aria-hidden="true"><use href="{% static 'icons/modules.svg' %}#menu"></use></svg><span>Menú</span></summary><div class="mobile-menu-panel">{% include "includes/app_navigation.html" %}</div></details>
       <div class="user-menu">
         <span class="user-identity"><span class="user-avatar">{{ user.username|first|upper }}</span><span><strong>{{ user.get_full_name|default:user.username }}</strong><small>{{ user.get_role_display }}</small></span></span>
         <a class="topbar-action" href="{% url 'accounts:password_change' %}"><svg aria-hidden="true"><use href="{% static 'icons/modules.svg' %}#key"></use></svg><span>Cambiar clave</span></a>

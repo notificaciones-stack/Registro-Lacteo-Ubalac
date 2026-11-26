@@ -1,5 +1,16 @@
 {% load static %}
-<nav class="side-navigation" aria-label="Módulos de UBALAC"><div class="nav-group">
-<span class="nav-group-title">Módulos disponibles</span>
-{% for item in module_nav %}<a class="nav-item {% if request.path == item.url %}is-active{% endif %}" href="{{ item.url }}"><span class="nav-icon"><svg aria-hidden="true"><use href="{% static 'icons/modules.svg' %}#{{ item.icon }}"></use></svg></span><span><strong>{{ item.label }}</strong></span></a>{% endfor %}
-</div></nav>
+<nav class="side-navigation" aria-label="Módulos de UBALAC">
+  {% for group in module_nav_groups %}
+    <section class="nav-group" aria-label="{{ group.label }}">
+      <h2 class="nav-group-title">{{ group.label }}</h2>
+      {% for item in group.items %}
+        <a class="nav-item{% if item.alert %} nav-item-alert{% endif %}{% if item.current %} is-active{% endif %}" href="{{ item.url }}"{% if item.current %} aria-current="{{ item.current }}"{% endif %}>
+          <span class="nav-icon" aria-hidden="true"><svg><use href="{% static 'icons/modules.svg' %}#{{ item.icon }}"></use></svg></span>
+          <span><strong>{{ item.label }}</strong><small>{{ item.description }}</small></span>
+        </a>
+      {% endfor %}
+    </section>
+  {% empty %}
+    <p class="nav-group-title">No hay módulos habilitados para esta cuenta.</p>
+  {% endfor %}
+</nav>
