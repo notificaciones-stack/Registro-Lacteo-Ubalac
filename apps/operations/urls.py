@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import schedule_views, views
 from . import extended_views as extra
 
 
@@ -17,11 +17,14 @@ urlpatterns = [
     path("vehiculos/inspecciones/nueva/", extra.InspectionCreateView.as_view(), name="inspection_create"),
     path("productores/<uuid:pk>/liquidacion/", extra.ProducerStatementView.as_view(), name="producer_statement"),
     path("notificaciones/", extra.NotificationListView.as_view(), name="notification_list"),
-    path("programaciones/", views.RouteScheduleListView.as_view(), name="schedule_list"),
-    path("programaciones/nueva/", views.RouteScheduleCreateView.as_view(), name="schedule_create"),
-    path("programaciones/<uuid:pk>/", views.RouteScheduleDetailView.as_view(), name="schedule_detail"),
-    path("programaciones/<uuid:pk>/editar/", views.RouteScheduleUpdateView.as_view(), name="schedule_update"),
-    path("programaciones/<uuid:pk>/pdf/", views.RouteSchedulePdfView.as_view(), name="schedule_pdf"),
+    path("programaciones/", schedule_views.RouteScheduleListView.as_view(), name="schedule_list"),
+    path("programaciones/nueva/", schedule_views.RouteScheduleCreateView.as_view(), name="schedule_create"),
+    path("programaciones/disponibilidad/", schedule_views.RouteScheduleAvailabilityView.as_view(), name="schedule_availability"),
+    path("programaciones/excel/", schedule_views.RouteScheduleExcelView.as_view(), name="schedule_excel"),
+    path("programaciones/enviar/", schedule_views.RouteScheduleEmailView.as_view(), name="schedule_email"),
+    path("programaciones/<uuid:pk>/", schedule_views.RouteScheduleDetailView.as_view(), name="schedule_detail"),
+    path("programaciones/<uuid:pk>/editar/", schedule_views.RouteScheduleUpdateView.as_view(), name="schedule_update"),
+    path("programaciones/<uuid:pk>/pdf/", schedule_views.RouteSchedulePdfView.as_view(), name="schedule_pdf"),
     path("conductores/acceso/", views.DriverModuleUnlockView.as_view(), name="driver_unlock"),
     path("conductores/cerrar-acceso/", views.DriverModuleLockView.as_view(), name="driver_lock"),
     path("conductores/", views.DriverListView.as_view(), name="driver_list"),

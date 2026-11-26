@@ -18,7 +18,7 @@ Authorization: Token <token>
 La respuesta incluye `expires_at`, usuario y rol. El token vence a las 12 horas por defecto y un nuevo inicio de sesión revoca el anterior.
 Si el administrador configuró un ID de equipo para el conductor, incluya `X-Device-ID: <id>` en el inicio de sesión y en todas las peticiones con token; un ID distinto o ausente será rechazado. La app genera y comunica este ID al administrador para registrarlo desde **Conductores** en la plataforma.
 
-`GET /api/v1/drivers/me/configuration/` devuelve al conductor autenticado sus datos, rutas, placas y productores permitidos. No entrega contraseñas ni permite cambiar asignaciones desde el teléfono.
+`GET /api/v1/drivers/me/configuration/` devuelve la fecha operativa de Colombia, los permisos, las programaciones vigentes del conductor, el plan en ejecución si existe y los catálogos operativos del día. No entrega contraseñas ni permite cambiar asignaciones desde el teléfono.
 
 ## Catálogos
 
@@ -27,9 +27,9 @@ Si el administrador configuró un ID de equipo para el conductor, incluya `X-Dev
 - `GET /api/v1/routes/`
 - `GET /api/v1/route-trips/` (recorridos propios para conductor y recolector; todos para administración)
 
-Los catálogos se filtran según las asignaciones del conductor. Una ficha con selección específica de productores muestra solo los suyos. Sin selección específica, se muestran los productores activos.
+Para conductores y recolectores, los catálogos operativos se filtran por el plan del día y el recorrido en curso. Las fechas futuras se consultan en Programaciones; no habilitan el inicio hoy. Sin un plan operativo, los catálogos del día quedan vacíos.
 
-Para un usuario con rol Conductor, asigne primero su usuario al vehículo. Abra el recorrido con `POST /api/v1/route-trips/` y JSON `{"route":"<uuid>","vehicle":"<uuid>"}`. Cierre mediante `POST /api/v1/route-trips/<uuid>/close/`. Inicio, cierre y conductor son definidos por el servidor. Un conductor necesita un recorrido abierto del vehículo para registrar recibidos.
+Para abrir un recorrido, publique el turno con la placa vinculada a su ruta y conductor y registre la inspección apta de la placa. Use `POST /api/v1/route-trips/` con `{"schedule":"<uuid-plan>","route":"<uuid>","vehicle":"<uuid>","product":"<uuid>","inspection":"<uuid>"}`. El servidor verifica fecha, relaciones y disponibilidad. Los recibidos del recorrido se limitan a sus productores y producto. Cierre mediante `POST /api/v1/route-trips/<uuid>/close/` después de sincronizar la encuesta de fatiga.
 
 ## Registrar recolección
 

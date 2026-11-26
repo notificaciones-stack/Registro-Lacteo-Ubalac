@@ -182,3 +182,6 @@ class NotificationListView(CatalogView):
     model = Notification
     template_name = "operations/notifications.html"
     paginate_by = 40
+
+    def get_queryset(self):
+        return super().get_queryset().defer("attachment_content")

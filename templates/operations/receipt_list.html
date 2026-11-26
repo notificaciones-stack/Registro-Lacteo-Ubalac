@@ -3,7 +3,7 @@
 {% block content %}
 <div class="page-header">
   <div class="module-title">{% include "includes/module_icon.html" with icon="receipts" tone="green" %}<div><span class="eyebrow">OPERACIÓN DIARIA</span><h1>Recibidos de productos</h1><p>Registro de leche, suero y otros productos por proveedor.</p></div></div>
-  <div class="page-actions">{% if user.can_manage_master_data %}<a class="button button-secondary" href="{% url 'operations:duplicate_alerts' %}">Alertas de duplicados</a>{% endif %}<a class="button button-secondary" href="{% url 'operations:bulk_export' 'receipts' %}">Exportar Excel</a>{% if user.role == 'ADMIN' or user.is_superuser %}<a class="button button-secondary" href="{% url 'operations:bulk_import' 'receipts' %}">Importar Excel</a>{% endif %}{% if user.can_record_receipts %}<a class="button button-primary" href="{% url 'operations:receipt_create' %}">Nuevo recibido</a>{% endif %}</div>
+  <div class="page-actions">{% if module_access.duplicates != 'HIDDEN' %}<a class="button button-secondary" href="{% url 'operations:duplicate_alerts' %}">Alertas de duplicados</a>{% endif %}<a class="button button-secondary" href="{% url 'operations:bulk_export' 'receipts' %}">Exportar Excel</a>{% if module_access.receipts == 'EDIT' %}{% if user.role == 'ADMIN' or user.is_superuser %}<a class="button button-secondary" href="{% url 'operations:bulk_import' 'receipts' %}">Importar Excel</a>{% endif %}<a class="button button-primary" href="{% url 'operations:receipt_create' %}">Nuevo recibido</a>{% endif %}</div>
 </div>
 <section class="panel">
   <form class="search-bar" method="get">

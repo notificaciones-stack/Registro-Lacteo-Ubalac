@@ -19,7 +19,8 @@ Q8 = Decimal("0.00000001")
 
 
 def _allowed(user, roles):
-    return user.is_superuser or user.role in roles
+    from apps.accounts.module_access import EDIT, explicit_level
+    return user.is_superuser or user.role in roles or explicit_level(user, "weighbridge", EDIT)
 
 
 @transaction.atomic

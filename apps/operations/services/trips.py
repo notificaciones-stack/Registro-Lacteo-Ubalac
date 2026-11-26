@@ -6,12 +6,23 @@ from datetime import datetime, time
 from apps.accounts.models import User
 from apps.auditlog.models import AuditEvent
 from apps.auditlog.services import record_event
-from ..assignments import assigned_routes, driver_profile
-from ..models import RouteTrip, VehicleInspection, CollectionProduct, default_product
+from .dispatch import driver_plan_for_start, field_driver
+from ..models import RouteSchedule, RouteTrip, VehicleInspection, CollectionProduct, default_product
 
 
 OPERATORS = {User.Role.ADMIN, User.Role.SUPERVISOR}
 DRIVERS = {User.Role.DRIVER, User.Role.COLLECTOR}
+
+
+def _module_writer(user, module):
+    from apps.accounts.module_access import EDIT, access_for
+    access = access_for(user)
+    return access.explicit(module) and access.allows(module, EDIT)
+
+
+def mark_schedule(trip, status):
+    if trip.schedule_id:
+        RouteSchedule.objects.filter(pk=trip.schedule_id).update(status=status, updated_at=timezone.now())
 
 
 def trip_day_cutoff(trip):
@@ -33,32 +44,32 @@ def auto_close_expired_trips(*, now=None):
                 continue
             trip.ended_at = trip_day_cutoff(trip)
             trip.save(update_fields=["ended_at", "updated_at"])
+            mark_schedule(trip, RouteSchedule.Status.COMPLETED)
             record_event(actor=None, action=AuditEvent.Action.UPDATE, instance=trip, changes={"ended_at": trip.ended_at.isoformat(), "reason": "AUTO_2359"})
             closed += 1
     return closed
 
 
 @transaction.atomic
-def start_trip(*, user, route, vehicle, product=None, inspection=None, request=None):
+def start_trip(*, user, route, vehicle, product=None, inspection=None, schedule_id=None, request=None):
     auto_close_expired_trips()
-    if not (user.is_superuser or user.role in OPERATORS | DRIVERS):
+    if not (user.is_superuser or user.role in OPERATORS | DRIVERS or _module_writer(user, "trips")):
         raise PermissionDenied("No puede abrir recorridos.")
     if not route.active or not vehicle.active:
         raise ValidationError("Ruta y vehículo deben estar activos.")
-    if not (user.is_superuser or user.role in OPERATORS):
-        if vehicle.driver_id != user.pk:
-            raise PermissionDenied("El vehículo debe estar asignado a su usuario.")
-        if not assigned_routes(user).filter(pk=route.pk).exists():
-            raise PermissionDenied("La ruta no está asignada a este conductor.")
+    if RouteTrip.objects.filter(driver=user, ended_at__isnull=True).exists():
+        raise ValidationError("Ya tiene un recorrido abierto.")
+    if RouteTrip.objects.filter(vehicle=vehicle, ended_at__isnull=True).exists():
+        raise ValidationError("El vehículo ya tiene un recorrido abierto.")
+    plan = None
+    if field_driver(user):
+        if timezone.localtime().time() >= time(23, 59):
+            raise ValidationError("El día operativo terminó a las 23:59.")
+        plan, product = driver_plan_for_start(user, route, vehicle, product, schedule_id)
     product = product or CollectionProduct.objects.filter(pk=default_product()).first()
-    if product is None:
+    if not product or not product.active:
         raise ValidationError("Seleccione un producto activo del catálogo.")
-    if not product.active:
-        raise ValidationError("El producto no está activo.")
-    profile = driver_profile(user)
-    if user.role in DRIVERS and not user.is_superuser:
-        if profile and profile.products.exists() and not profile.products.filter(pk=product.pk).exists():
-            raise PermissionDenied("Producto no asignado al conductor.")
+    if field_driver(user):
         inspection = VehicleInspection.objects.filter(pk=inspection.pk, driver=user, vehicle=vehicle, inspected_on=timezone.localdate(), safe_to_operate=True).first() if inspection else None
         if not inspection:
             raise ValidationError("Complete y envíe la inspección vehicular del día antes de abrir el recorrido.")
@@ -66,13 +77,9 @@ def start_trip(*, user, route, vehicle, product=None, inspection=None, request=N
         if not latest or latest.pk != inspection.pk:
             raise ValidationError("Existe una inspección más reciente. Revise y envíe el estado actual del vehículo.")
         inspection.full_clean()
-    if RouteTrip.objects.filter(ended_at__isnull=True).filter(driver=user).exists():
-        raise ValidationError("Ya tiene un recorrido abierto.")
-    if RouteTrip.objects.filter(ended_at__isnull=True).filter(vehicle=vehicle).exists():
-        raise ValidationError("El vehículo ya tiene un recorrido abierto.")
     try:
         with transaction.atomic():
-            trip = RouteTrip.objects.create(route=route, vehicle=vehicle, driver=user, product=product, inspection=inspection)
+            trip = RouteTrip.objects.create(route=route, vehicle=vehicle, driver=user, product=product, inspection=inspection, schedule=plan)
     except IntegrityError:
         raise ValidationError("Ya existe un recorrido abierto para este conductor o vehículo.") from None
     record_event(actor=user, action=AuditEvent.Action.CREATE, instance=trip, changes={"route": route.name, "vehicle": vehicle.plate, "started_at": trip.started_at.isoformat()}, request=request)
@@ -83,12 +90,13 @@ def start_trip(*, user, route, vehicle, product=None, inspection=None, request=N
 def close_trip(*, trip, user, request=None):
     auto_close_expired_trips()
     locked = RouteTrip.objects.select_for_update().get(pk=trip.pk)
-    if not (user.is_superuser or user.role in OPERATORS or locked.driver_id == user.pk):
+    if not (user.is_superuser or user.role in OPERATORS or (_module_writer(user, "trips") and not field_driver(user)) or locked.driver_id == user.pk):
         raise PermissionDenied("Solo el conductor o un supervisor pueden cerrar este recorrido.")
     if locked.ended_at:
         raise ValidationError("El recorrido ya está cerrado.")
     locked.ended_at = timezone.now()
     locked.save(update_fields=["ended_at", "updated_at"])
+    mark_schedule(locked, RouteSchedule.Status.COMPLETED)
     record_event(actor=user, action=AuditEvent.Action.UPDATE, instance=locked, changes={"ended_at": locked.ended_at.isoformat()}, request=request)
     return locked
 
@@ -115,5 +123,6 @@ def reopen_trip(*, trip, user, reason: str, request=None):
     locked.reopened_by = user
     locked.reopen_reason = reason.strip()
     locked.save(update_fields=["ended_at", "reopened_at", "reopened_by", "reopen_reason", "updated_at"])
+    mark_schedule(locked, RouteSchedule.Status.PLANNED)
     record_event(actor=user, action=AuditEvent.Action.UPDATE, instance=locked, changes={"reason": "REOPEN", "reopen_reason": locked.reopen_reason}, request=request)
     return locked

@@ -2,7 +2,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand
 
 from apps.operations.models import Notification, ProducerRequest
-from apps.operations.services.notifications import deliver_notification, enqueue_notification
+from apps.operations.services.notifications import SCHEDULE_MAIL_PREFIX, deliver_notification, enqueue_notification
 
 
 class Command(BaseCommand):
@@ -18,9 +18,10 @@ class Command(BaseCommand):
             notification.refresh_from_db()
             if notification.sent_at:
                 ProducerRequest.objects.filter(pk=item.pk).update(email_status="SENT", emailed_at=notification.sent_at)
-        for item in Notification.objects.filter(sent_at__isnull=True).order_by("created_at")[:100]:
-            if not item.recipients:
+        pending = Notification.objects.filter(sent_at__isnull=True, superseded_at__isnull=True)
+        for item in pending.only("pk", "key", "recipients").order_by("created_at")[:100]:
+            if not item.recipients and not item.key.startswith(SCHEDULE_MAIL_PREFIX):
                 item.recipients = settings.OPERATIONS_NOTIFICATION_EMAILS or settings.ACCOUNTING_NOTIFICATION_EMAILS
                 item.save(update_fields=["recipients"])
             deliver_notification(item.pk)
-        self.stdout.write(f"Correos pendientes: {Notification.objects.filter(sent_at__isnull=True).count()}")
+        self.stdout.write(f"Correos pendientes: {pending.count()}")

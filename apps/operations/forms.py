@@ -183,24 +183,41 @@ class RouteScheduleForm(StyledModelForm):
             "producers": "Productores programados", "status": "Estado", "notes": "Observaciones",
         }
         widgets = {
-            "scheduled_date": forms.DateInput(attrs={"type": "date"}),
+            "scheduled_date": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
             "producers": forms.CheckboxSelectMultiple(),
             "notes": forms.Textarea(attrs={"rows": 3}),
         }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["driver"].queryset = User.objects.filter(is_active=True, role__in=[User.Role.DRIVER, User.Role.COLLECTOR])
-        self.fields["route"].queryset = Route.objects.filter(active=True)
-        self.fields["vehicle"].queryset = Vehicle.objects.filter(active=True)
-        self.fields["producers"].queryset = Producer.objects.filter(active=True).select_related("assigned_route").order_by("name")
-        if not self.is_bound and not self.instance.pk:
+        existing = not self.instance._state.adding
+        for field, model, active in (
+            ("driver", User, models.Q(is_active=True, role__in=[User.Role.DRIVER, User.Role.COLLECTOR])),
+            ("route", Route, models.Q(active=True)),
+            ("vehicle", Vehicle, models.Q(active=True)),
+        ):
+            if existing:
+                active |= models.Q(pk=getattr(self.instance, f"{field}_id"))
+            self.fields[field].queryset = model.objects.filter(active)
+        selectable = models.Q(active=True)
+        if existing:
+            selectable |= models.Q(pk__in=self.instance.producers.values("pk"))
+        self.fields["producers"].queryset = Producer.objects.filter(selectable).order_by("name")
+        if not self.is_bound and not existing:
             self.initial["scheduled_date"] = timezone.localdate()
 
     def clean(self):
         values = super().clean()
-        if self.instance.pk and not (values.get("change_reason") or "").strip():
+        if not self.instance._state.adding and not (values.get("change_reason") or "").strip():
             self.add_error("change_reason", "Indique el motivo de la modificación para conservar el historial.")
+        if values.get("status") != RouteSchedule.Status.CANCELLED:
+            if values.get("driver") and not values["driver"].is_active:
+                self.add_error("driver", "Seleccione un conductor activo.")
+            if values.get("collection_type") and "producers" in values:
+                from .services.dispatch import incompatible_producers, producer_problem
+                incompatible = incompatible_producers(values["producers"], values["collection_type"])
+                if incompatible:
+                    self.add_error("producers", producer_problem(incompatible))
         return values
 
 
@@ -212,13 +229,14 @@ class StartTripForm(forms.Form):
 
     def __init__(self, *args, user=None, **kwargs):
         super().__init__(*args, **kwargs)
-        if user and not (user.is_superuser or user.role in {User.Role.ADMIN, User.Role.SUPERVISOR}):
+        from .services.dispatch import PRODUCT_CODES, field_driver, runnable_plans
+        if user and field_driver(user):
+            plans = runnable_plans(user, today_only=True).order_by()
             self.fields["inspection"].required = True
-            self.fields["inspection"].queryset = VehicleInspection.objects.filter(driver=user, inspected_on=timezone.localdate(), safe_to_operate=True)
-            if hasattr(user, "driver_profile") and user.driver_profile.products.exists():
-                self.fields["product"].queryset = user.driver_profile.products.filter(active=True)
-            self.fields["vehicle"].queryset = Vehicle.objects.filter(active=True, driver=user)
-            self.fields["route"].queryset = assigned_routes(user)
+            self.fields["inspection"].queryset = VehicleInspection.objects.filter(driver=user, inspected_on=timezone.localdate(), safe_to_operate=True, vehicle_id__in=plans.values("vehicle_id"))
+            self.fields["product"].queryset = CollectionProduct.objects.filter(active=True, code__in={PRODUCT_CODES[kind] for kind in plans.values_list("collection_type", flat=True)})
+            self.fields["vehicle"].queryset = Vehicle.objects.filter(pk__in=plans.values("vehicle_id"))
+            self.fields["route"].queryset = Route.objects.filter(pk__in=plans.values("route_id"))
 
 
 class TripReopenForm(forms.Form):

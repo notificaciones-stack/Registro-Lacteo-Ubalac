@@ -11,8 +11,9 @@ class RoleRequiredMixin(LoginRequiredMixin, UserPassesTestMixin):
     raise_exception = True
 
     def test_func(self):
+        from .module_access import explicitly_granted
         user = self.request.user
-        return bool(user.is_superuser or user.role in set(self.allowed_roles))
+        return bool(user.is_superuser or user.role in set(self.allowed_roles) or explicitly_granted(self.request))
 
     def handle_no_permission(self):
         if self.request.user.is_authenticated:

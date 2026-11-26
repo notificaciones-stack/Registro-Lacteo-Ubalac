@@ -1,10 +1,10 @@
-> Actualización 1.0: consulte primero ACTUALIZACION_1_0.md para migración, precios, productos, inspección y Railway. VALIDACION_1_0.md detalla las pruebas y sus límites.
+> Actualización 1.3: consulte [Programación de turnos y envío de Excel](GUIA_PROGRAMACION_TURNOS.md) para migrar, activar la app y revisar los permisos.
 
 # UBALAC Web MVP — recibidos y comprobantes
 
 Aplicación web para registrar la leche recogida a cada proveedor y generar inmediatamente un **comprobante de recolección**. El comprobante puede imprimirse en formato térmico de 58 o 80 mm, o guardarse como PDF desde el navegador.
 
-El sistema no calcula valores monetarios: registra la cantidad realmente recogida y entrega al proveedor una constancia trazable.
+Los informes pueden calcular importes de compra a partir de los litros, el precio por producto y los ajustes configurados. El comprobante de recolección registra la entrega al productor.
 
 ## Incluido
 
@@ -69,3 +69,10 @@ python manage.py makemigrations --check --dry-run
 - [Carga masiva, permisos y campos de la plantilla](docs/IMPORT_EXPORT.md)
 - [Recorridos e informes](docs/REPORTS_AND_TRIPS.md)
 - [Báscula y validación de laboratorio](docs/WEIGHBRIDGE.md)
+- [Manual web en PDF](docs/Manual-web-UBALAC.pdf)
+- [Flujograma de la operación](docs/Flujograma-UBALAC-VillaTech.pdf)
+
+### Planificar turnos
+
+La guía [Programación de turnos y envío de Excel](GUIA_PROGRAMACION_TURNOS.md) explica
+cómo cargar el plan de una fecha, descargar el consolidado y configurar sus destinatarios.

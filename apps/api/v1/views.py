@@ -16,8 +16,10 @@ from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
 from apps.accounts.models import User
+from apps.accounts.module_access import MODULES, EDIT, VIEW, access_for
+from apps.operations.services.dispatch import PRODUCT_CODES, field_driver, runnable_plans
 from apps.operations.models import MilkReceipt, Producer, ProducerRequest, Route, RouteTrip, RouteSchedule, Vehicle
-from apps.operations.assignments import assigned_producers, assigned_routes, assigned_vehicles, driver_profile
+from apps.operations.assignments import driver_profile
 from apps.operations.services.trips import auto_close_expired_trips, close_trip, start_trip
 
 from .permissions import RoleWritePermission
@@ -85,6 +87,13 @@ class HealthCheckView(APIView):
 class ProductViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = ProductSerializer
     queryset = CollectionProduct.objects.filter(active=True)
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if field_driver(self.request.user):
+            plans = runnable_plans(self.request.user, today_only=True).values_list("collection_type", flat=True)
+            return qs.filter(code__in={PRODUCT_CODES[kind] for kind in plans})
+        return qs
 
 
 class VehicleInspectionViewSet(mixins.ListModelMixin, mixins.CreateModelMixin, viewsets.GenericViewSet):
@@ -164,7 +173,12 @@ class ProducerViewSet(viewsets.ReadOnlyModelViewSet):
     ordering_fields = ["name", "document_number"]
 
     def get_queryset(self):
-        return assigned_producers(self.request.user)
+        if field_driver(self.request.user):
+            plans = runnable_plans(self.request.user, today_only=True).order_by()
+            active = RouteTrip.objects.filter(driver=self.request.user, ended_at__isnull=True, schedule__isnull=False)
+            from django.db.models import Q
+            return self.queryset.filter(Q(route_schedules__in=plans) | Q(route_schedules__execution__in=active)).distinct()
+        return self.queryset
 
 
 class VehicleViewSet(viewsets.ReadOnlyModelViewSet):
@@ -175,7 +189,9 @@ class VehicleViewSet(viewsets.ReadOnlyModelViewSet):
     ordering_fields = ["plate", "name"]
 
     def get_queryset(self):
-        return assigned_vehicles(self.request.user)
+        if field_driver(self.request.user):
+            return self.queryset.filter(pk__in=runnable_plans(self.request.user, today_only=True).order_by().values("vehicle_id"))
+        return self.queryset
 
 
 class RouteViewSet(viewsets.ReadOnlyModelViewSet):
@@ -186,7 +202,9 @@ class RouteViewSet(viewsets.ReadOnlyModelViewSet):
     ordering_fields = ["name"]
 
     def get_queryset(self):
-        return assigned_routes(self.request.user)
+        if field_driver(self.request.user):
+            return self.queryset.filter(pk__in=runnable_plans(self.request.user, today_only=True).order_by().values("route_id"))
+        return self.queryset
 
 
 class DriverConfigurationView(APIView):
@@ -197,17 +215,47 @@ class DriverConfigurationView(APIView):
             return Response({"detail": "Disponible solo para conductores."}, status=status.HTTP_403_FORBIDDEN)
         user = request.user
         profile = driver_profile(user)
+        access = access_for(user)
+        today = timezone.localdate()
+        active_trip = (RouteTrip.objects.filter(driver=user, ended_at__isnull=True, started_at__date=today)
+                       .select_related("schedule", "schedule__driver", "schedule__route", "schedule__vehicle", "route", "vehicle", "product")
+                       .first()) if access.allows("trips") else None
+        upcoming = list(runnable_plans(user).prefetch_related("producers").order_by("scheduled_date", "shift", "route__name"))
+        active_plan = active_trip.schedule if active_trip and active_trip.schedule_id else None
+        context_plans = [plan for plan in upcoming if plan.scheduled_date == today]
+        if active_plan:
+            context_plans.append(active_plan)
+        producer_ids = {producer.pk for plan in context_plans for producer in plan.producers.all()}
+        product_codes = {PRODUCT_CODES[plan.collection_type] for plan in context_plans}
+        products = list(CollectionProduct.objects.filter(active=True, code__in=product_codes))
+        routes = {plan.route_id: plan.route for plan in context_plans}
+        vehicles = {plan.vehicle_id: plan.vehicle for plan in context_plans}
+        if active_trip:
+            routes[active_trip.route_id] = active_trip.route
+            vehicles[active_trip.vehicle_id] = active_trip.vehicle
+        inspections = VehicleInspection.objects.filter(driver=user, inspected_on=today, vehicle_id__in=vehicles) if access.allows("inspections") else VehicleInspection.objects.none()
+        accesses = {key: access.get(key) for key in MODULES}
+        # Operational driver workflows have legacy access until explicitly restricted.
+        for key, level in (("planning", VIEW), ("reopen", EDIT)):
+            if not access.explicit(key):
+                accesses[key] = level
+        producers = (Producer.objects.filter(pk__in=producer_ids).prefetch_related("product_prices__product")
+                     if access.allows("receipts") else Producer.objects.none())
+        context = {"implicit_milk": next((item for item in products if item.code == "leche"), None)}
+        codes_to_id = {p.code: p.pk for p in CollectionProduct.objects.filter(active=True, code__in=PRODUCT_CODES.values())}
         return Response({
+            "plan_governed": True, "business_date": today, "module_access": accesses,
             "user": {"id": str(user.pk), "username": user.username, "name": user.get_full_name(), "email": user.email, "role": user.role},
             "document_number": profile.document_number if profile else "",
             "phone": profile.phone if profile else "",
             "device_registered": bool(profile and profile.device_id),
-            "products": ProductSerializer(profile.products.filter(active=True) if profile and profile.products.exists() else CollectionProduct.objects.filter(active=True), many=True).data,
-            "today_inspections": VehicleInspectionSerializer(VehicleInspection.objects.filter(driver=user, inspected_on=timezone.localdate()), many=True).data,
-            "routes": RouteSerializer(assigned_routes(user), many=True).data,
-            "vehicles": VehicleSerializer(Vehicle.objects.filter(active=True, driver=user), many=True).data,
-            "producers": ProducerSerializer(assigned_producers(user), many=True).data,
-            "schedules": RouteScheduleSerializer(RouteSchedule.objects.filter(driver=user, status=RouteSchedule.Status.PLANNED, scheduled_date__gte=timezone.localdate()).select_related("driver", "route", "vehicle").prefetch_related("producers").order_by("scheduled_date", "shift", "route__name"), many=True).data,
+            "products": ProductSerializer(products, many=True).data,
+            "today_inspections": VehicleInspectionSerializer(inspections, many=True).data,
+            "routes": RouteSerializer(routes.values(), many=True).data,
+            "vehicles": VehicleSerializer(vehicles.values(), many=True).data,
+            "producers": ProducerSerializer(producers, many=True, context=context).data,
+            "schedules": RouteScheduleSerializer(upcoming, many=True, context={"codes_to_id": codes_to_id}).data,
+            "active_schedule": RouteScheduleSerializer(active_plan, context={"codes_to_id": codes_to_id}).data if active_plan else None,
         })
 
 
@@ -217,6 +265,8 @@ class DriverScheduleViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
     queryset = RouteSchedule.objects.select_related("driver", "route", "vehicle").prefetch_related("producers")
 
     def get_queryset(self):
+        if field_driver(self.request.user):
+            return runnable_plans(self.request.user).prefetch_related("producers").order_by("scheduled_date", "shift", "route__name")
         qs = super().get_queryset().filter(status=RouteSchedule.Status.PLANNED)
         if not (self.request.user.is_superuser or self.request.user.role in {User.Role.ADMIN, User.Role.SUPERVISOR}):
             qs = qs.filter(driver=self.request.user)
@@ -232,7 +282,7 @@ class RouteTripViewSet(mixins.RetrieveModelMixin, mixins.ListModelMixin, viewset
     def get_queryset(self):
         auto_close_expired_trips()
         qs = super().get_queryset()
-        if self.request.user.is_superuser or self.request.user.role in {User.Role.ADMIN, User.Role.SUPERVISOR}:
+        if not field_driver(self.request.user) and (self.request.user.is_superuser or self.request.user.role in {User.Role.ADMIN, User.Role.SUPERVISOR} or access_for(self.request.user).explicit("trips")):
             return qs
         return qs.filter(driver=self.request.user)
 
@@ -240,7 +290,7 @@ class RouteTripViewSet(mixins.RetrieveModelMixin, mixins.ListModelMixin, viewset
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
-            trip = start_trip(user=request.user, route=serializer.validated_data["route"], vehicle=serializer.validated_data["vehicle"], product=serializer.validated_data.get("product"), inspection=serializer.validated_data.get("inspection"), request=request)
+            trip = start_trip(user=request.user, route=serializer.validated_data["route"], vehicle=serializer.validated_data["vehicle"], product=serializer.validated_data.get("product"), inspection=serializer.validated_data.get("inspection"), schedule_id=serializer.validated_data.get("schedule_id"), request=request)
         except DjangoValidationError as exc:
             return Response({"detail": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
         return Response(self.get_serializer(trip).data, status=status.HTTP_201_CREATED)

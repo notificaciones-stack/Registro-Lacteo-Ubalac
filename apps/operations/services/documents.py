@@ -58,10 +58,6 @@ def create_receipt(*, user, request=None, external_id=None, **validated_data) ->
     validated_data["unit_price"], validated_data["adjustments"] = price, adjustments
     require_trip = not user.is_superuser and (user.role == "DRIVER" or (user.role == "COLLECTOR" and validated_data.get("source") == MilkReceipt.Source.MOBILE))
     profile = getattr(user, "driver_profile", None)
-    if require_trip and profile and profile.products.exists() and not profile.products.filter(pk=product.pk).exists():
-        raise ValidationError("El producto no está habilitado para este conductor.")
-    if require_trip and not assigned_producers(user).filter(pk=validated_data["producer"].pk).exists():
-        raise ValidationError("El productor no está asignado a este conductor.")
     if validated_data.get("source", MilkReceipt.Source.WEB) != MilkReceipt.Source.IMPORT:
         auto_close_expired_trips()
         collected_at = validated_data.get("collected_at")
@@ -75,6 +71,16 @@ def create_receipt(*, user, request=None, external_id=None, **validated_data) ->
         if require_trip and not trip:
             raise ValidationError("Abra un recorrido con este vehículo o revise la hora capturada: no hay un recorrido que cubra la fecha de recolección.")
         if trip:
+            if require_trip and trip.schedule_id:
+                if product.pk != trip.product_id or not trip.schedule.producers.filter(pk=producer.pk).exists():
+                    raise ValidationError("Solo puede registrar el producto y los productores de la programación de este recorrido.")
+                validated_data["collection_shift"] = trip.schedule.shift
+            elif require_trip:
+                # Preserve offline receipts of trips opened before the planning upgrade.
+                if profile and profile.products.exists() and not profile.products.filter(pk=product.pk).exists():
+                    raise ValidationError("El producto no está habilitado para este conductor.")
+                if not assigned_producers(user).filter(pk=producer.pk).exists():
+                    raise ValidationError("El productor no está asignado a este conductor.")
             if hasattr(trip, "weighbridge_record") and trip.weighbridge_record.status == "VALIDATED":
                 raise ValidationError("Laboratorio ya validó la báscula de este recorrido. Solicite habilitar una corrección antes de sincronizar nuevos recibidos.")
             if validated_data.get("route") and validated_data["route"].pk != trip.route_id:

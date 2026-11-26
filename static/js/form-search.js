@@ -63,7 +63,7 @@
     refresh();
   }
   document.addEventListener('DOMContentLoaded', () => {
-    document.querySelectorAll('form select').forEach(searchableSelect);
+    document.querySelectorAll('form select:not([data-search-managed])').forEach(searchableSelect);
     document.querySelectorAll('form .field > div, form .field > ul').forEach(group => {
       if (group.querySelectorAll('input[type="checkbox"], input[type="radio"]').length >= 5) searchableChecks(group);
     });

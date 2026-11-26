@@ -14,7 +14,7 @@ from apps.accounts.models import User
 from apps.operations.models import MilkReceipt, Route, RouteTrip, default_product
 from apps.operations.services import create_receipt
 from apps.operations.services.trips import auto_close_expired_trips
-from .factories import make_producer, make_user, make_vehicle, make_inspection
+from .factories import make_producer, make_user, make_vehicle, make_inspection, make_schedule
 
 
 class TripAndReportTests(TestCase):
@@ -29,6 +29,7 @@ class TripAndReportTests(TestCase):
         self.vehicle.save()
         self.producer = make_producer()
         self.inspection = make_inspection(self.driver, self.vehicle)
+        self.plan = make_schedule(self.driver, self.route, self.vehicle, self.producer)
 
     def test_driver_opens_collects_and_closes_assigned_trip(self):
         self.client.force_login(self.driver)
@@ -37,7 +38,8 @@ class TripAndReportTests(TestCase):
         trip = RouteTrip.objects.get()
         self.assertIsNone(trip.ended_at)
         response = self.client.post(url, {"route": self.route.pk, "vehicle": self.vehicle.pk, "product": default_product(), "inspection": self.inspection.pk})
-        self.assertContains(response, "Ya tiene un recorrido abierto")
+        self.assertNotEqual(response.status_code, 302)
+        self.assertEqual(RouteTrip.objects.count(), 1)
         receipt = create_receipt(user=self.driver, producer=self.producer, vehicle=self.vehicle, collected_at=timezone.now(), liters="55.25")
         self.assertEqual(receipt.trip_id, trip.pk)
         self.assertEqual(receipt.route_id, self.route.pk)

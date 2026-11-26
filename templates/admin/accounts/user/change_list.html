@@ -1,0 +1,5 @@
+{% extends "admin/change_list.html" %}
+{% block object-tools-items %}
+<li><a href="{% url 'admin:ubalac_access_excel' %}">Descargar permisos Excel</a></li>
+{{ block.super }}
+{% endblock %}

@@ -1,0 +1,53 @@
+#schedule-planner [hidden] { display: none !important; }
+.planner-header { display: grid; grid-template-columns: minmax(12rem, 1fr) minmax(0, 3fr); gap: 1.25rem; }
+.planner-header h2, .planner-row h2, .planner-footer h2 { font-size: 1.05rem; margin: 0 0 .35rem; }
+.planner-header .field, .planner-header p:last-child { margin-bottom: 0; }
+.planner-availability { color: #265c6a; font-size: .92rem; }
+.planner-row { border-top: 3px solid #2c7867; }
+.planner-row-heading, .planner-footer-heading { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: .8rem; flex-wrap: wrap; }
+.planner-fields { display: grid; grid-template-columns: minmax(0, .65fr) minmax(0, .7fr) repeat(3, minmax(0, 1fr)); gap: .7rem; }
+.planner-fields .field { min-width: 0; }
+.planner-fields label > span { display: block; margin-bottom: .35rem; }
+.planner-fields input[type="search"] { margin-bottom: .3rem; }
+.planner-fields .help-text { display: block; margin-top: .35rem; }
+.planner-check { display: flex; gap: .55rem; align-items: flex-start; width: fit-content; font-weight: 600; cursor: pointer; }
+.planner-check input[type="checkbox"] { width: 1.13rem; height: 1.13rem; min-height: 0; flex: 0 0 auto; margin: .15rem 0 0; accent-color: #217357; }
+.planner-producers { border: 1px solid #cbddd8; border-radius: 12px; margin: .85rem 0; min-width: 0; padding: .85rem; }
+.planner-producers legend { font-weight: 700; color: #173945; padding: 0 .4rem; }
+.planner-producer-tools { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; }
+.planner-producer-tools input { flex: 1 1 14rem; }
+.planner-options, .planner-picked { display: flex; flex-wrap: wrap; gap: .42rem; }
+.planner-options { max-height: 14rem; overflow-y: auto; padding: .2rem; }
+.planner-options button, .planner-picked button {
+  border: 1px solid #bed5cb; border-radius: 14px; font: inherit; font-size: .88rem; cursor: pointer;
+  padding: .5rem .66rem; background: #f4faf7; color: #183f37; text-align: left; max-width: 100%; overflow-wrap: anywhere;
+}
+.planner-options button:hover, .planner-picked button:hover { background: #dbeee4; }
+.planner-options button:focus-visible, .planner-picked button:focus-visible { outline: 2px solid #187653; outline-offset: 2px; }
+.planner-picked:not(:empty) { margin: 0 0 .67rem; max-height: 10rem; overflow-y: auto; padding: .2rem; }
+.planner-picked button { background: #dceee7; }
+.planner-picked button[data-unavailable] { background: #fce8e6; border-color: #c87971; color: #7b342b; }
+.planner-more { margin-top: .65rem; }
+.planner-notes summary { width: fit-content; font-weight: 600; cursor: pointer; color: #275b60; }
+.planner-notes label { margin: .5rem 0 0; }
+.planner-notes label span { display: block; margin-bottom: .35rem; }
+.planner-warning { border-left: 3px solid #936328; padding: .45rem .65rem; background: #fff6e7; color: #664415; margin: .6rem 0; }
+.planner-conflict, .planner-errors { border-left-color: #a64b44; background: #fff1ef; color: #783931; }
+.planner-errors { border-left-width: 4px; border-left-style: solid; }
+.planner-footer .actions { margin-top: .9rem; }
+.planner-mail-head { margin-bottom: 1rem; }
+.planner-mail-actions { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+.planner-mail-actions form { margin: 0; }
+.planner-list-filters { display: grid; grid-template-columns: minmax(12rem, 2fr) repeat(3, minmax(0, 1fr)) auto; gap: .65rem; align-items: end; margin-bottom: .95rem; }
+.planner-list-filters .field { margin: 0; }
+@media (max-width: 1160px) {
+  .planner-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .planner-list-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 720px) {
+  .planner-header, .planner-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .planner-header { grid-template-columns: 1fr; }
+  .planner-fields [data-control] { grid-column: 1 / -1; }
+  .planner-footer .actions .button, .planner-producer-tools .button { width: 100%; }
+  .planner-options button, .planner-picked button { min-height: 44px; }
+}

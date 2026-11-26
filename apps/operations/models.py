@@ -249,15 +249,25 @@ class RouteSchedule(UUIDTimeStampedModel):
         indexes = [models.Index(fields=["scheduled_date", "shift", "status"], name="schedule_day_shift_idx")]
 
     def clean(self):
+        if self.status == self.Status.CANCELLED:
+            return
+        from .services.dispatch import linked_vehicle_problem, product_for
         errors = {}
-        if self.driver_id and self.driver.role not in {"DRIVER", "COLLECTOR"}:
-            errors["driver"] = "Seleccione un usuario Conductor o Recolector."
-        if self.vehicle_id and not self.vehicle.active:
-            errors["vehicle"] = "La placa seleccionada está inactiva."
-        if self.route_id and not self.route.active:
-            errors["route"] = "La ruta seleccionada está inactiva."
+        if self.driver_id and self.route_id and self.vehicle_id:
+            problem = linked_vehicle_problem(driver=self.driver, route=self.route, vehicle=self.vehicle)
+            if problem:
+                errors["vehicle"] = problem
+        if not product_for(self.collection_type):
+            errors["collection_type"] = "El producto de esta programación debe estar activo."
         if errors:
             raise ValidationError(errors)
+
+    @property
+    def dispatch_warning(self):
+        if self.status != self.Status.PLANNED or hasattr(self, "execution"):
+            return ""
+        from .services.dispatch import linked_vehicle_problem
+        return linked_vehicle_problem(driver=self.driver, route=self.route, vehicle=self.vehicle)
 
     def __str__(self):
         return f"{self.scheduled_date} · {self.get_shift_display()} · {self.route} · {self.driver}"
@@ -310,6 +320,7 @@ class DocumentSequence(models.Model):
 class RouteTrip(UUIDTimeStampedModel):
     """An actual driver shift; timestamps are set by the server."""
 
+    schedule = models.OneToOneField("RouteSchedule", on_delete=models.PROTECT, null=True, blank=True, related_name="execution")
     route = models.ForeignKey(Route, on_delete=models.PROTECT, related_name="trips")
     product = models.ForeignKey(CollectionProduct, on_delete=models.PROTECT, default=default_product)
     inspection = models.ForeignKey("VehicleInspection", on_delete=models.PROTECT, null=True, blank=True, related_name="trips")
@@ -596,3 +607,12 @@ class Notification(UUIDTimeStampedModel):
     sent_at = models.DateTimeField(null=True, blank=True)
     attempts = models.PositiveIntegerField(default=0)
     last_error = models.TextField(blank=True)
+    attachment_name = models.CharField(max_length=120, blank=True)
+    attachment_content = models.BinaryField(null=True, blank=True)
+    superseded_at = models.DateTimeField(null=True, blank=True)
+
+
+class SchedulePlanningDay(models.Model):
+    """Shared lock for writes and mail snapshots of the same planned date."""
+
+    date = models.DateField(primary_key=True)

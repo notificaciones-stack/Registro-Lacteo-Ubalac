@@ -41,3 +41,13 @@ def receipt_data(*, producer, vehicle):
         "liters": "123.45",
         "observations": "Recibido de prueba",
     }
+
+
+def make_schedule(driver, route, vehicle, producer, *, day=None, shift="DAY", collection_type="MILK"):
+    from apps.operations.models import RouteSchedule
+    plan = RouteSchedule.objects.create(
+        scheduled_date=day or timezone.localdate(), driver=driver, route=route, vehicle=vehicle,
+        shift=shift, collection_type=collection_type, created_by=driver, updated_by=driver,
+    )
+    plan.producers.add(producer)
+    return plan

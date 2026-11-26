@@ -4,7 +4,7 @@
 <div class="page-header">
   <div><h1>{{ receipt.internal_number }}</h1><p>Detalle del recibido de leche.</p></div>
   <div class="actions">
-    {% if user.can_manage_master_data and receipt.status == 'CONFIRMED' %}<a class="button button-secondary" href="{% url 'operations:receipt_update' receipt.pk %}">Editar</a>{% endif %}
+    {% if module_access.receipts == 'EDIT' and receipt.status == 'CONFIRMED' %}<a class="button button-secondary" href="{% url 'operations:receipt_update' receipt.pk %}">Editar</a>{% endif %}
     <a class="button button-primary" href="{% url 'operations:receipt_voucher' receipt.pk %}">Comprobante del proveedor</a>
   </div>
 </div>
@@ -29,7 +29,7 @@
   <div class="detail-wide"><span>Observaciones</span><strong>{{ receipt.observations|default:"Sin observaciones" }}</strong></div>
   {% if receipt.status == 'VOIDED' %}<div class="detail-wide danger-text"><span>Motivo de anulación</span><strong>{{ receipt.void_reason }}</strong></div>{% endif %}
 </section>
-{% if user.can_manage_master_data and receipt.status == 'CONFIRMED' %}
+{% if module_access.receipts == 'EDIT' and receipt.status == 'CONFIRMED' %}
   <div class="danger-zone">
     <h2>Anulación controlada</h2>
     <p>La anulación conserva el registro y su trazabilidad.</p>

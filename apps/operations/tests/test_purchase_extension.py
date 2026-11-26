@@ -24,7 +24,7 @@ from apps.operations.services.bulk import export_workbook, import_workbook
 from apps.operations.services.notifications import deliver_notification, enqueue_notification
 from apps.operations.services.pricing import receipt_amounts, snapshot_terms
 from apps.operations.services.trips import start_trip
-from .factories import make_inspection, make_producer, make_user, make_vehicle
+from .factories import make_inspection, make_producer, make_user, make_vehicle, make_schedule
 
 
 class PurchaseExtensionTests(TestCase):
@@ -43,6 +43,7 @@ class PurchaseExtensionTests(TestCase):
         self.retention = FiscalParameter.objects.create(name="Retención configurable", rate=Decimal("2.5"))
         self.producer.deductions.add(self.retention)
         snapshot_terms(self.producer)
+        make_schedule(self.driver, self.route, self.vehicle, self.producer)
 
     def receipt(self, **kwargs):
         values = dict(user=self.admin, producer=self.producer, product=self.milk, vehicle=self.vehicle, collected_at=timezone.now(), liters="400")

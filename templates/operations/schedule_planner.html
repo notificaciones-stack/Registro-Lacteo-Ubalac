@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Planificar turnos · UBALAC{% endblock %}
+{% block extra_head %}
+  <link rel="stylesheet" href="{% static 'css/schedule-planner.css' %}">
+  <script src="{% static 'js/schedule-planner.js' %}" defer></script>
+{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div class="module-title">{% include "includes/module_icon.html" with icon="trips" tone="blue" %}
+    <div><span class="eyebrow">PROGRAMACIÓN OPERATIVA</span><h1>Planificar turnos</h1>
+      <p>Agregue una asignación por cada combinación de conductor, camión, ruta y productores.</p>
+    </div>
+  </div>
+  <div class="page-actions"><a class="button button-secondary" href="{% url 'operations:schedule_list' %}">Ver programaciones</a></div>
+</div>
+
+<form method="post" id="schedule-planner" data-availability-url="{% url 'operations:schedule_availability' %}" data-booked-date="{{ occupied_date }}">
+  {% csrf_token %}
+  {{ form.assignments }}
+  {% if form.is_bound %}<span data-posted hidden></span>{% endif %}
+  {{ form.non_field_errors }}
+  {% if form.assignments.errors %}<section class="panel planner-errors" role="alert">
+    <h2>Revise estas asignaciones</h2>{{ form.assignments.errors }}
+    <p>Se conservaron los datos del formulario. No se guardó ninguna asignación de este lote.</p>
+  </section>{% endif %}
+
+  <section class="panel planner-header">
+    <div class="field">
+      <label for="{{ form.date.id_for_label }}">{{ form.date.label }}</label>
+      {{ form.date }}{{ form.date.errors }}
+    </div>
+    <div>
+      <h2>Disponibilidad por turno</h2>
+      <p class="help-text">Cada placa debe estar vinculada a su ruta y conductor. Una ruta admite varias placas. Conductor y placa solo se reservan una vez por turno; los productores se reservan por producto.</p>
+      <p class="planner-availability" data-availability role="status" aria-live="polite"></p>
+      <button class="button button-secondary" type="button" data-retry hidden>Volver a consultar</button>
+    </div>
+  </section>
+
+  <div data-rows class="planner-rows"></div>
+  <p class="help-text" data-limit hidden>Alcanzó el máximo de {{ catalog.limits.assignments }} asignaciones en este guardado. Puede guardar estas y agregar otras después.</p>
+  <noscript><section class="panel">Active JavaScript para crear y revisar las asignaciones de este día.</section></noscript>
+
+  <section class="panel planner-footer">
+    <div class="planner-footer-heading">
+      <div><h2>Guardar el plan del día</h2><p data-summary class="help-text" aria-live="polite"></p></div>
+      <button class="button button-secondary" type="button" data-add disabled>Agregar otra asignación</button>
+    </div>
+    <label class="planner-check">{{ form.send_email }} <span>{{ form.send_email.label }}</span></label>
+    {% if recipients_configured %}
+      <p class="help-text">El correo incluirá toda la fecha, con los dos turnos y con las asignaciones ya guardadas.</p>
+    {% else %}
+      <p class="help-text">Faltan destinatarios de Operaciones o Programaciones. Si marca el envío, quedará pendiente hasta que se configuren.</p>
+    {% endif %}
+    {{ form.send_email.errors }}
+    <div class="actions"><button type="submit" class="button button-primary" data-save disabled>Guardar y enviar Excel</button></div>
+  </section>
+</form>
+
+<template id="schedule-assignment-template">
+  <section class="panel planner-row">
+    <div class="planner-row-heading">
+      <h2 data-row-title></h2>
+      <button type="button" class="button button-secondary" data-remove>Quitar asignación</button>
+    </div>
+    <div class="planner-fields">
+      <label class="field"><span>Turno</span><select data-field="shift" data-search-managed>
+        <option value="DAY">Día</option><option value="NIGHT">Noche</option>
+      </select></label>
+      <label class="field"><span>Producto</span><select data-field="collection_type" data-search-managed>
+        <option value="MILK">Leche</option><option value="WHEY">Suero</option>
+      </select></label>
+      <div class="field" data-control="driver">
+        <label data-label>Conductor</label>
+        <input type="search" data-search placeholder="Buscar conductor…" aria-label="Buscar conductor" autocomplete="off">
+        <select data-field="driver" data-search-managed required></select>
+        <small class="help-text" data-choice-count></small>
+      </div>
+      <div class="field" data-control="route">
+        <label data-label>Ruta</label>
+        <input type="search" data-search placeholder="Buscar ruta…" aria-label="Buscar ruta" autocomplete="off">
+        <select data-field="route" data-search-managed required></select>
+        <small class="help-text" data-choice-count></small>
+      </div>
+      <div class="field" data-control="vehicle">
+        <label data-label>Camión</label>
+        <input type="search" data-search placeholder="Buscar placa…" aria-label="Buscar placa" autocomplete="off">
+        <select data-field="vehicle" data-search-managed required></select>
+        <small class="help-text" data-choice-count></small>
+      </div>
+    </div>
+    <label class="planner-check"><input type="checkbox" data-other><span>Ver también otros productores disponibles</span></label>
+    <p class="planner-warning" data-assignment-warning hidden></p>
+    <p class="planner-warning planner-conflict" data-conflict hidden></p>
+
+    <fieldset class="planner-producers">
+      <legend>Productores</legend>
+      <div class="planner-picked" data-selected aria-label="Productores seleccionados"></div>
+      <div class="planner-producer-tools">
+        <input type="search" data-producer-search placeholder="Buscar productor, finca o vereda…" aria-label="Buscar productor, finca o vereda" autocomplete="off">
+        <button type="button" class="button button-secondary" data-add-related hidden>Agregar sugeridos</button>
+      </div>
+      <p class="help-text" data-producer-caption></p>
+      <div class="planner-options" data-producer-options></div>
+      <button class="button button-secondary planner-more" type="button" data-show-more hidden>Ver más productores</button>
+    </fieldset>
+    <details class="planner-notes" data-notes-details>
+      <summary>Observaciones</summary>
+      <label class="field"><span>Notas de esta asignación</span><textarea data-notes rows="2" maxlength="1500"></textarea></label>
+    </details>
+  </section>
+</template>
+{{ catalog|json_script:"schedule-catalog" }}
+{{ occupied|json_script:"schedule-bookings" }}
+{% endblock %}

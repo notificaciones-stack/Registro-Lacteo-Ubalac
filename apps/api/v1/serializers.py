@@ -31,7 +31,11 @@ class ProducerSerializer(serializers.ModelSerializer):
     product_prices = serializers.SerializerMethodField()
 
     def get_product_prices(self, obj):
-        return [{"product": str(p.product_id), "product_name": p.product.name, "unit_price": str(p.unit_price) if p.unit_price is not None else None} for p in obj.product_prices.select_related("product").filter(product__active=True)]
+        prices = list(obj.product_prices.all()) if "implicit_milk" in self.context else list(obj.product_prices.select_related("product").all())
+        implicit = self.context.get("implicit_milk")
+        if not prices and implicit:
+            return [{"product": str(implicit.pk), "product_name": implicit.name, "unit_price": None}]
+        return [{"product": str(p.product_id), "product_name": p.product.name, "unit_price": str(p.unit_price) if p.unit_price is not None else None} for p in prices if p.product.active]
 
     class Meta:
         model = Producer
@@ -54,9 +58,16 @@ class VehicleInspectionSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "inspected_on", "created_at"]
 
     def validate(self, attrs):
-        from apps.operations.assignments import assigned_vehicles
-        if not assigned_vehicles(self.context["request"].user).filter(pk=attrs["vehicle"].pk).exists():
-            raise serializers.ValidationError("Vehículo no asignado a este conductor.")
+        from apps.operations.services.dispatch import field_driver, runnable_plans
+        from django.utils import timezone
+        user = self.context["request"].user
+        vehicle = attrs["vehicle"]
+        if field_driver(user) and not (
+            runnable_plans(user, today_only=True).filter(vehicle=vehicle).exists()
+            or RouteTrip.objects.filter(driver=user, vehicle=vehicle, started_at__date=timezone.localdate(),
+                                        ended_at__isnull=True).exists()
+        ):
+            raise serializers.ValidationError("La placa no está programada para su usuario hoy.")
         instance = VehicleInspection(**attrs, driver=self.context["request"].user)
         try:
             instance.full_clean(exclude=["external_id"])
@@ -82,6 +93,7 @@ class RouteScheduleSerializer(serializers.ModelSerializer):
     route_name = serializers.CharField(source="route.name", read_only=True)
     vehicle_plate = serializers.CharField(source="vehicle.plate", read_only=True)
     producer_details = serializers.SerializerMethodField()
+    product_id = serializers.SerializerMethodField()
     shift_label = serializers.CharField(source="get_shift_display", read_only=True)
     collection_type_label = serializers.CharField(source="get_collection_type_display", read_only=True)
     status_label = serializers.CharField(source="get_status_display", read_only=True)
@@ -89,16 +101,23 @@ class RouteScheduleSerializer(serializers.ModelSerializer):
     def get_driver_name(self, obj):
         return obj.driver.get_full_name() or obj.driver.username
 
+    def get_product_id(self, obj):
+        from apps.operations.services.dispatch import PRODUCT_CODES
+        if "codes_to_id" not in self.context:
+            self.context["codes_to_id"] = dict(CollectionProduct.objects.filter(active=True, code__in=PRODUCT_CODES.values()).values_list("code", "pk"))
+        return self.context["codes_to_id"].get(PRODUCT_CODES.get(obj.collection_type))
+
     def get_producer_details(self, obj):
-        return [{"id": str(p.id), "name": p.name, "farm_name": p.farm_name, "village": p.village} for p in obj.producers.all().order_by("name")]
+        return [{"id": str(p.id), "name": p.name, "farm_name": p.farm_name, "village": p.village} for p in obj.producers.all()]
 
     class Meta:
         model = RouteSchedule
-        fields = ["id", "scheduled_date", "shift", "shift_label", "collection_type", "collection_type_label", "status", "status_label", "driver", "driver_name", "route", "route_name", "vehicle", "vehicle_plate", "producer_details", "notes", "updated_at"]
+        fields = ["id", "scheduled_date", "shift", "shift_label", "collection_type", "collection_type_label", "product_id", "status", "status_label", "driver", "driver_name", "route", "route_name", "vehicle", "vehicle_plate", "producer_details", "notes", "updated_at"]
 
 
 class RouteTripSerializer(serializers.ModelSerializer):
     reopened_at = serializers.SerializerMethodField()
+    schedule = serializers.UUIDField(source="schedule_id", required=False, allow_null=True)
 
     def get_reopened_at(self, obj):
         # Stable revision token shared with close/fatigue endpoints (avoid Z vs +00:00 mismatches).
@@ -111,7 +130,7 @@ class RouteTripSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = RouteTrip
-        fields = ["id", "product", "product_name", "inspection", "route", "route_name", "vehicle", "vehicle_plate", "driver", "driver_name", "started_at", "ended_at", "reopened_at", "notes"]
+        fields = ["id", "schedule", "product", "product_name", "inspection", "route", "route_name", "vehicle", "vehicle_plate", "driver", "driver_name", "started_at", "ended_at", "reopened_at", "notes"]
         read_only_fields = ["id", "driver", "driver_name", "started_at", "ended_at", "reopened_at"]
 
 

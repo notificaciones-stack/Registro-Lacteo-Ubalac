@@ -15,7 +15,7 @@ class Command(BaseCommand):
         if not recipients:
             raise CommandError("Falta ACCOUNTING_NOTIFICATION_EMAILS")
         try:
-            for email in [settings.DEFAULT_FROM_EMAIL, *recipients, *settings.OPERATIONS_NOTIFICATION_EMAILS]:
+            for email in [settings.DEFAULT_FROM_EMAIL, *recipients, *settings.OPERATIONS_NOTIFICATION_EMAILS, *settings.SCHEDULE_NOTIFICATION_EMAILS]:
                 validate_email(email)
         except ValidationError:
             raise CommandError("Hay una dirección de correo inválida.") from None

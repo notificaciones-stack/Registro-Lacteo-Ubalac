@@ -72,8 +72,7 @@ class ForcePasswordChangeMiddleware:
         return self.get_response(request)
 
 
-class SSTModuleMiddleware:
-    """Read-only SST workspace; deny other web modules, including direct URLs."""
+class ModuleAccessMiddleware:
     def __init__(self, get_response):
         self.get_response = get_response
 
@@ -81,15 +80,26 @@ class SSTModuleMiddleware:
         return self.get_response(request)
 
     def process_view(self, request, view_func, view_args, view_kwargs):
+        from django.core.exceptions import PermissionDenied
+        from django.shortcuts import render
+        from .module_access import access_for, request_rule
+
         user = request.user
-        if not user.is_authenticated or user.is_superuser or user.role != 'SST':
+        match = request.resolver_match
+        if not user.is_authenticated or user.is_superuser or not match or "api-v1" in match.namespaces:
             return None
-        name = request.resolver_match.view_name
-        if name == 'dashboard:index':
-            return redirect('operations:inspection_list')
-        allowed = {'operations:inspection_list', 'fleet:fatigue',
-                   'accounts:password_change', 'accounts:password_change_done',
-                   'accounts:logout', 'accounts:login'}
-        if name not in allowed:
-            from django.core.exceptions import PermissionDenied
-            raise PermissionDenied('Este perfil solo permite consultar inspecciones y fatiga.')
+        access = access_for(user)
+        # The operational matrix does not confer access to Django's administrative backend.
+        if match.namespace == "admin" and (access.restricted or access.personal):
+            if match.url_name not in {"logout", "password_change", "password_change_done", "login"}:
+                raise PermissionDenied("El perfil por módulos opera en el portal UBALAC.")
+            return None
+        rule = request_rule(request)
+        if rule and not access.allows(*rule):
+            if match.view_name == "dashboard:index":
+                target = access.first_destination(excluding="dashboard")
+                return redirect(target) if target else render(request, "registration/no_modules.html", status=403)
+            raise PermissionDenied("No tiene permiso para esta operación en el módulo.")
+        if not rule and user.role == "SST" and match.namespace not in {"accounts"}:
+            raise PermissionDenied("Este módulo no está habilitado para SST.")
+        return None

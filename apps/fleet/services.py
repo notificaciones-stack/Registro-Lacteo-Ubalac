@@ -52,7 +52,9 @@ def normalize_photo(value):
 def save_record(model, data, user, request=None):
     data = dict(data)
     trip = visible_trips(user).select_for_update().get(pk=data['trip'].pk)
-    if not (user.is_superuser or user.role in WRITERS):
+    from apps.accounts.module_access import EDIT, explicit_level
+    module = "fatigue" if model is FatigueSurvey else "fuel"
+    if not (user.is_superuser or user.role in WRITERS or explicit_level(user, module, EDIT)):
         raise PermissionDenied()
     # Serialize retries on the trip: an interrupted upload must not duplicate expenses.
     existing = model.objects.filter(external_id=data['external_id']).first()
@@ -132,7 +134,8 @@ def request_reopen(*, trip, user, reason, request=None):
 def resolve_reopen(*, item, user, approve, reason, request=None):
     from .models import ReopenRequest
     from apps.operations.services.trips import reopen_trip
-    if not (user.is_superuser or user.role in {'ADMIN', 'SUPERVISOR'}):
+    from apps.accounts.module_access import EDIT, explicit_level
+    if not (user.is_superuser or user.role in {'ADMIN', 'SUPERVISOR'} or (user.role not in {'DRIVER', 'COLLECTOR'} and explicit_level(user, 'reopen', EDIT))):
         raise PermissionDenied()
     if not 8 <= len(reason.strip()) <= 2000:
         raise ValidationError('Indique el motivo de la decisión entre 8 y 2000 caracteres.')

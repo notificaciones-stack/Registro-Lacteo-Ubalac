@@ -11,7 +11,7 @@ from apps.accounts.models import User
 from apps.operations.models import DriverModuleSecurity, DriverProfile, Producer, Route, Vehicle
 from apps.operations.services.trips import start_trip
 from apps.operations.services import create_receipt
-from .factories import make_inspection, make_producer, make_user, make_vehicle
+from .factories import make_inspection, make_producer, make_user, make_vehicle, make_schedule
 
 
 class DriverConfigurationTests(TestCase):
@@ -74,13 +74,17 @@ class DriverConfigurationTests(TestCase):
         api.force_authenticate(self.driver)
         own = api.get(reverse("api-v1:driver-configuration"))
         self.assertEqual(own.status_code, 200, own.data)
+        self.assertEqual(own.data["routes"], [])
+        self.assertEqual(own.data["producers"], [])
+        make_schedule(self.driver, self.route, self.vehicle, self.producer)
+        own = api.get(reverse("api-v1:driver-configuration"))
         self.assertEqual([route["name"] for route in own.data["routes"]], ["RUTA BASE"])
         self.assertEqual([p["name"] for p in own.data["producers"]], [self.producer.name])
         self.assertNotIn("password", str(own.data).lower())
         self.assertNotIn("equipo-prueba-001", str(own.data))
         self.assertEqual(api.get(reverse("api-v1:route-list")).data["count"], 1)
         self.assertEqual(api.get(reverse("api-v1:producer-list")).data["count"], 1)
-        with self.assertRaises(PermissionDenied):
+        with self.assertRaises(ValidationError):
             start_trip(user=self.driver, route=self.other_route, vehicle=self.vehicle)
         start_trip(user=self.driver, route=self.route, vehicle=self.vehicle, inspection=make_inspection(self.driver, self.vehicle))
         with self.assertRaises(ValidationError):

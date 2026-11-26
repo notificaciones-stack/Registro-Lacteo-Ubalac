@@ -52,7 +52,7 @@ MIDDLEWARE = [
     "apps.accounts.middleware.SecurityHeadersMiddleware",
     "apps.accounts.middleware.NoStoreAuthenticatedMiddleware",
     "apps.accounts.middleware.ForcePasswordChangeMiddleware",
-    "apps.accounts.middleware.SSTModuleMiddleware",
+    "apps.accounts.middleware.ModuleAccessMiddleware",
 ]
 
 ROOT_URLCONF = "config.urls"
@@ -67,6 +67,7 @@ TEMPLATES = [
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
+                "apps.accounts.module_access.module_context",
             ],
         },
     },
@@ -132,6 +133,7 @@ EMAIL_HOST_PASSWORD = os.getenv("DJANGO_EMAIL_HOST_PASSWORD", "")
 EMAIL_USE_TLS = env_bool("DJANGO_EMAIL_USE_TLS", True)
 ACCOUNTING_NOTIFICATION_EMAILS = env_list("ACCOUNTING_NOTIFICATION_EMAILS")
 OPERATIONS_NOTIFICATION_EMAILS = env_list("OPERATIONS_NOTIFICATION_EMAILS")
+SCHEDULE_NOTIFICATION_EMAILS = env_list("SCHEDULE_NOTIFICATION_EMAILS")
 EMAIL_TIMEOUT = int(os.getenv("DJANGO_EMAIL_TIMEOUT", "15"))
 RESEND_API_KEY = os.getenv("RESEND_API_KEY", "")
 
@@ -140,7 +142,7 @@ REST_FRAMEWORK = {
         "apps.api.authentication.ExpiringTokenAuthentication",
         "rest_framework.authentication.SessionAuthentication",
     ],
-    "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
+    "DEFAULT_PERMISSION_CLASSES": ["apps.api.v1.permissions.ModuleAPIPermission"],
     "DEFAULT_FILTER_BACKENDS": [
         "django_filters.rest_framework.DjangoFilterBackend",
         "rest_framework.filters.SearchFilter",

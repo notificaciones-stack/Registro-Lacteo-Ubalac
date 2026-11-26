@@ -15,7 +15,10 @@ from .password_vault import encrypt_driver_password
 from apps.accounts.models import User
 from .models import DocumentSequence, DriverModuleSecurity, MilkReceipt, Producer, ProducerRequest, Route, RouteTrip, RouteSchedule, RouteScheduleHistory, Vehicle, WeighbridgeRecord, WeighbridgeRevision
 from .models import CollectionProduct, FiscalParameter, PurchaseTerms, VehicleInspection, Notification, ProducerProduct, DriverProfile
-from .forms import ProducerForm, FiscalParameterForm
+from .forms import ProducerForm, FiscalParameterForm, RouteScheduleForm
+from .services.planning import booking_conflicts, bookings, lock_schedule_days, schedule_booking
+from .services.schedule_mail import supersede_schedule_email
+from .services.schedules import record_schedule_history
 
 
 @admin.register(ProducerRequest)
@@ -148,7 +151,7 @@ class PurchaseCatalogAdmin(admin.ModelAdmin):
 @admin.register(PurchaseTerms, VehicleInspection, Notification, ProducerProduct, WeighbridgeRevision)
 class OperationalHistoryAdmin(admin.ModelAdmin):
     def get_readonly_fields(self, request, obj=None):
-        return [f.name for f in self.model._meta.fields if f.name != "encrypted_login_password"]
+        return [f.name for f in self.model._meta.fields if f.name not in {"encrypted_login_password", "attachment_content"}]
 
     def has_add_permission(self, request):
         return False
@@ -254,12 +257,52 @@ class DocumentSequenceAdmin(admin.ModelAdmin):
         return False
 
 
+class RouteScheduleAdminForm(RouteScheduleForm):
+    def clean(self):
+        values = super().clean()
+        if self.errors:
+            return values
+        day = values["scheduled_date"]
+        self.previous_day = day
+        if not self.instance._state.adding:
+            current = RouteSchedule.objects.select_for_update().get(pk=self.instance.pk)
+            if current.updated_at != self.instance.updated_at:
+                raise forms.ValidationError("Otra persona modificó esta asignación. Abra de nuevo el registro.")
+            if hasattr(current, "execution"):
+                raise forms.ValidationError("La asignación ya está ligada al recorrido ejecutado.")
+            self.previous_day = current.scheduled_date
+        # Django Admin wraps these form saves in a transaction, as does the planner.
+        lock_schedule_days(self.previous_day, day)
+        if values["status"] != RouteSchedule.Status.CANCELLED:
+            errors = [
+                text for _, text in booking_conflicts(
+                    [schedule_booking(self)], bookings(day, exclude_pk=self.instance.pk)
+                )
+            ]
+            if errors:
+                raise forms.ValidationError(errors)
+        return values
+
+
 @admin.register(RouteSchedule)
 class RouteScheduleAdmin(admin.ModelAdmin):
+    form = RouteScheduleAdminForm
     list_display = ("scheduled_date", "shift", "collection_type", "route", "vehicle", "driver", "status")
     list_filter = ("scheduled_date", "shift", "collection_type", "status")
     search_fields = ("route__name", "vehicle__plate", "driver__username", "driver__first_name", "driver__last_name")
     filter_horizontal = ("producers",)
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            obj.created_by = request.user
+        obj.updated_by = request.user
+        super().save_model(request, obj, form, change)
+
+    def save_related(self, request, form, formsets, change):
+        super().save_related(request, form, formsets, change)
+        record_schedule_history(form.instance, request.user, form.cleaned_data["change_reason"] or "Programación creada")
+        for day in {form.previous_day, form.instance.scheduled_date}:
+            supersede_schedule_email(day)
 
 
 @admin.register(RouteScheduleHistory)
