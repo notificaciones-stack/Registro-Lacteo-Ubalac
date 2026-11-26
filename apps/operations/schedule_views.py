@@ -24,7 +24,7 @@ from .services.planning import (
 )
 from .services.schedule_mail import latest_schedule_email, queue_schedule_email, supersede_schedule_email
 from .services.schedule_xlsx import XLSX_CONTENT_TYPE, schedule_filename, schedule_xlsx, schedules_for_day
-from .services.schedules import record_schedule_history, schedule_pdf
+from .services.schedules import record_schedule_history, schedule_changes, schedule_pdf, schedule_snapshot
 
 
 EDIT_ROLES = {User.Role.ADMIN, User.Role.SUPERVISOR}
@@ -186,6 +186,13 @@ class RouteScheduleUpdateView(RoleRequiredMixin, UpdateView):
             if hasattr(previous, "execution"):
                 form.add_error(None, "Esta programación ya se ejecutó. Su historial está ligado al recorrido.")
                 return self.form_invalid(form)
+            changes = schedule_changes(
+                schedule_snapshot(previous),
+                schedule_snapshot(form.instance, producers=form.cleaned_data["producers"]),
+            )
+            if not changes:
+                messages.info(self.request, "No se detectaron cambios en la programación.")
+                return redirect(self.get_success_url())
             day = form.cleaned_data["scheduled_date"]
             lock_schedule_days(previous.scheduled_date, day)
             if form.cleaned_data["status"] != RouteSchedule.Status.CANCELLED:
@@ -199,9 +206,9 @@ class RouteScheduleUpdateView(RoleRequiredMixin, UpdateView):
                     return self.form_invalid(form)
             form.instance.updated_by = self.request.user
             response = super().form_valid(form)
-            record_schedule_history(self.object, self.request.user, form.cleaned_data["change_reason"])
+            record_schedule_history(self.object, self.request.user, form.cleaned_data["change_reason"], changes=changes)
             record_event(actor=self.request.user, action=AuditEvent.Action.UPDATE, instance=self.object,
-                         changes={"reason": form.cleaned_data["change_reason"],
+                         changes={"reason": form.cleaned_data["change_reason"], "changes": changes,
                                   "assignment_observation": self.object.assignment_observation}, request=self.request)
             for changed_day in {previous.scheduled_date, day}:
                 supersede_schedule_email(changed_day)

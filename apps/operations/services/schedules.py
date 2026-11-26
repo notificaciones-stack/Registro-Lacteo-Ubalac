@@ -9,7 +9,8 @@ from django.utils import timezone
 from ..models import RouteSchedule, RouteScheduleHistory
 
 
-def schedule_snapshot(schedule: RouteSchedule) -> dict:
+def schedule_snapshot(schedule: RouteSchedule, *, producers=None) -> dict:
+    producers = list(schedule.producers.all() if producers is None else producers)
     return {
         "scheduled_date": schedule.scheduled_date.isoformat(),
         "shift": schedule.shift,
@@ -24,23 +25,46 @@ def schedule_snapshot(schedule: RouteSchedule) -> dict:
         "route": schedule.route.name,
         "vehicle_id": str(schedule.vehicle_id),
         "vehicle": schedule.vehicle.plate,
-        "producer_ids": [str(value) for value in schedule.producers.values_list("id", flat=True)],
-        "producers": list(schedule.producers.values_list("name", flat=True)),
+        "producer_ids": [str(producer.pk) for producer in producers],
+        "producers": [producer.name for producer in producers],
         "notes": schedule.notes,
+        "override_reason": schedule.override_reason,
         "default_assignment": schedule.default_assignment,
         "assignment_observation": schedule.assignment_observation,
         "updated_at": timezone.localtime(schedule.updated_at).isoformat() if schedule.updated_at else "",
     }
 
 
-def record_schedule_history(schedule: RouteSchedule, user, reason: str = "") -> RouteScheduleHistory:
+def schedule_changes(before, after):
+    fields = (
+        ("scheduled_date", "scheduled_date", "Fecha"), ("shift", "shift_label", "Turno"),
+        ("collection_type", "collection_type_label", "Producto"), ("status", "status_label", "Estado"),
+        ("driver_id", "driver", "Conductor"), ("route_id", "route", "Ruta"),
+        ("vehicle_id", "vehicle", "Placa"), ("notes", "notes", "Observaciones"),
+        ("override_reason", "override_reason", "Motivo del reemplazo"),
+    )
+    changes = [
+        {"label": label, "before": before[value] or "—", "after": after[value] or "—"}
+        for key, value, label in fields if before[key] != after[key]
+    ]
+    for label, left, right in (
+        ("Productores agregados", after, before), ("Productores retirados", before, after),
+    ):
+        difference = set(left["producer_ids"]) - set(right["producer_ids"])
+        names = ", ".join(name for pk, name in zip(left["producer_ids"], left["producers"]) if pk in difference)
+        if names:
+            changes.append({"label": label, "before": "", "after": names})
+    return changes
+
+
+def record_schedule_history(schedule: RouteSchedule, user, reason: str = "", *, changes=None) -> RouteScheduleHistory:
     version = (schedule.history.aggregate(value=Max("version"))["value"] or 0) + 1
     return RouteScheduleHistory.objects.create(
         schedule=schedule,
         version=version,
         changed_by=user,
         reason=(reason or "").strip(),
-        snapshot=schedule_snapshot(schedule),
+        snapshot={**schedule_snapshot(schedule), "changes": changes or []},
     )
 
 
@@ -81,6 +105,9 @@ def schedule_pdf(schedule: RouteSchedule) -> bytes:
         reason = item.reason or "Creacion inicial"
         summary = f"v{item.version} - {timezone.localtime(item.changed_at):%d/%m/%Y %H:%M} - {actor} - {reason}"
         lines.extend(wrap(summary, 92) or [summary])
+        for change in item.snapshot.get("changes", []):
+            previous = f"{change['before']} -> " if change["before"] else ""
+            lines.extend(wrap(f"  {change['label']}: {previous}{change['after']}", 92))
 
     page_size = 48
     pages = [lines[i:i + page_size] for i in range(0, len(lines), page_size)] or [[]]

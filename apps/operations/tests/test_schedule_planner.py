@@ -323,6 +323,22 @@ class PlanningWorkflowTests(TestCase):
         worksheet = load_workbook(BytesIO(mail.outbox[-1].attachments[0].content))["Programación"]
         self.assertEqual(worksheet["J5"].value, "Cancelada")
 
+    def test_web_edit_records_the_reason_and_changes_once(self):
+        self.assertEqual(self.post_plan(self.row()).status_code, 302)
+        item = RouteSchedule.objects.get()
+        url = reverse("operations:schedule_update", args=[item.pk])
+        post = {**self.row(shift="NIGHT"), "scheduled_date": self.day.isoformat(), "status": "PLANNED"}
+        self.assertContains(self.client.post(url, post), "Indique el motivo")
+        self.assertEqual(item.history.count(), 1)
+        post["change_reason"] = "Se reorganizó el despacho."
+        self.assertEqual(self.client.post(url, post).status_code, 302)
+        version = item.history.first()
+        self.assertEqual(version.reason, post["change_reason"])
+        self.assertIn({"label": "Turno", "before": "Día", "after": "Noche"}, version.snapshot["changes"])
+        self.assertContains(self.client.get(reverse("operations:schedule_detail", args=[item.pk])), "Día → Noche")
+        self.assertEqual(self.client.post(url, post).status_code, 302)
+        self.assertEqual(item.history.count(), 2)
+
     def test_django_admin_uses_same_reservation_policy(self):
         self.assertEqual(self.post_plan(self.row(0)).status_code, 302)
         self.client.force_login(make_user(username="planning-root", is_superuser=True))
