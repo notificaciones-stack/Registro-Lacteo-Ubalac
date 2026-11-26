@@ -241,6 +241,8 @@ class RouteSchedule(UUIDTimeStampedModel):
     vehicle = models.ForeignKey(Vehicle, on_delete=models.PROTECT, related_name="schedules")
     producers = models.ManyToManyField(Producer, related_name="route_schedules")
     notes = models.TextField(max_length=1500, blank=True)
+    override_reason = models.CharField("motivo del cambio para el turno", max_length=500, blank=True)
+    default_assignment = models.JSONField("asignación base al programar", default=dict, blank=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="created_route_schedules")
     updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="updated_route_schedules")
 
@@ -254,7 +256,8 @@ class RouteSchedule(UUIDTimeStampedModel):
         from .services.dispatch import linked_vehicle_problem, product_for
         errors = {}
         if self.driver_id and self.route_id and self.vehicle_id:
-            problem = linked_vehicle_problem(driver=self.driver, route=self.route, vehicle=self.vehicle)
+            problem = linked_vehicle_problem(driver=self.driver, route=self.route, vehicle=self.vehicle,
+                                             override_reason=self.override_reason)
             if problem:
                 errors["vehicle"] = problem
         if not product_for(self.collection_type):
@@ -267,7 +270,19 @@ class RouteSchedule(UUIDTimeStampedModel):
         if self.status != self.Status.PLANNED or hasattr(self, "execution"):
             return ""
         from .services.dispatch import linked_vehicle_problem
-        return linked_vehicle_problem(driver=self.driver, route=self.route, vehicle=self.vehicle)
+        return linked_vehicle_problem(driver=self.driver, route=self.route, vehicle=self.vehicle,
+                                      override_reason=self.override_reason)
+
+    @property
+    def assignment_observation(self):
+        if not self.override_reason:
+            return ""
+        routes = ", ".join(self.default_assignment.get("routes", [])) or "sin rutas base"
+        plates = ", ".join(self.default_assignment.get("plates", [])) or "sin placas base"
+        return (
+            f"Cambio para este turno. Rutas base: {routes}. Placas base: {plates}. "
+            f"Ruta programada: {self.route.name}. Placa programada: {self.vehicle.plate}. Motivo: {self.override_reason}"
+        )
 
     def __str__(self):
         return f"{self.scheduled_date} · {self.get_shift_display()} · {self.route} · {self.driver}"

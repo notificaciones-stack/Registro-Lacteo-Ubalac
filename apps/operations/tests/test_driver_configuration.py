@@ -57,7 +57,7 @@ class DriverConfigurationTests(TestCase):
         self.unlock()
         url = reverse("operations:driver_configure", kwargs={"pk": self.driver.pk})
         form = self.client.get(url)
-        self.assertContains(form, "Rutas asignadas")
+        self.assertContains(form, "Rutas base del conductor")
         updated = self.client.post(url, {
             "first_name": "Elena", "last_name": "Rojas", "username": "driver-config", "email": "elena@example.com",
             "document_number": "123456", "phone": "3000000000", "device_id": "equipo-prueba-001",
@@ -93,6 +93,33 @@ class DriverConfigurationTests(TestCase):
         self.client.force_login(self.driver)
         self.assertEqual(self.client.get(reverse("operations:driver_list")).status_code, 403)
         self.assertContains(self.client.get(reverse("operations:driver_self")), "Elena Rojas")
+
+    def test_fleet_routes_can_be_configured_from_driver_profile(self):
+        import json
+
+        DriverModuleSecurity.objects.create(password_hash=make_password("Clave adicional segura 2026!"))
+        self.client.force_login(self.admin)
+        self.unlock()
+        pending = Vehicle.objects.create(plate="PEN123")
+        url = reverse("operations:driver_configure", kwargs={"pk": self.driver.pk})
+        page = self.client.get(url)
+        self.assertContains(page, "Rutas por placa")
+        base = {
+            "username": self.driver.username, "routes": [str(self.route.pk), str(self.other_route.pk)],
+            "vehicles": [str(self.vehicle.pk), str(pending.pk)], "producers": [],
+        }
+        self.assertContains(self.client.post(url, base), "Elija una ruta activa para la placa PEN123")
+        pending.refresh_from_db()
+        self.assertIsNone(pending.driver_id)
+        response = self.client.post(url, {
+            **base, "routes": [str(self.route.pk)],
+            "plate_routes": json.dumps({str(pending.pk): str(self.other_route.pk)}),
+        })
+        self.assertEqual(response.status_code, 302, getattr(response, "context", None))
+        pending.refresh_from_db()
+        self.assertEqual((pending.driver_id, pending.route_id), (self.driver.pk, self.other_route.pk))
+        saved_profile = DriverProfile.objects.get(user=self.driver)
+        self.assertEqual(set(saved_profile.routes.values_list("pk", flat=True)), {self.route.pk, self.other_route.pk})
 
     def test_registered_device_required_for_token_and_api(self):
         DriverProfile.objects.create(user=self.driver, device_id="phone-001")

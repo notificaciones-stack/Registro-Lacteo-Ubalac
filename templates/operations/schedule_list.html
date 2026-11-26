@@ -52,7 +52,7 @@
     {% for schedule in schedules %}
       <tr><td>{{ schedule.scheduled_date|date:"d/m/Y" }}</td><td>{{ schedule.get_shift_display }}</td><td>{{ schedule.get_collection_type_display }}</td>
         <td>{{ schedule.driver.get_full_name|default:schedule.driver.username }}</td><td>{{ schedule.route.name }}</td><td>{{ schedule.vehicle.plate }}</td>
-        <td>{{ schedule.producer_count }}</td><td><span class="badge {% if schedule.status == 'PLANNED' %}badge-warning{% elif schedule.status == 'COMPLETED' %}badge-success{% else %}badge-muted{% endif %}">{{ schedule.get_status_display }}</span>{% if schedule.dispatch_warning %}<p class="help-text">{{ schedule.dispatch_warning }}</p>{% endif %}</td>
+        <td>{{ schedule.producer_count }}</td><td><span class="badge {% if schedule.status == 'PLANNED' %}badge-warning{% elif schedule.status == 'COMPLETED' %}badge-success{% else %}badge-muted{% endif %}">{{ schedule.get_status_display }}</span>{% if schedule.override_reason %} <span class="badge badge-muted">Cambio para el turno</span>{% endif %}{% if schedule.dispatch_warning %}<p class="help-text">{{ schedule.dispatch_warning }}</p>{% endif %}</td>
         <td><a href="{% url 'operations:schedule_detail' schedule.pk %}">Ver</a></td>
       </tr>
     {% empty %}<tr><td colspan="9" class="empty">No hay programaciones con estos filtros.</td></tr>{% endfor %}

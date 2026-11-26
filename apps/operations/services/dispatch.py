@@ -2,13 +2,14 @@
 from collections import defaultdict
 
 from django.core.exceptions import ValidationError
-from django.db.models import F
+from django.db.models import F, Q
 from django.utils import timezone
 
-from ..models import CollectionProduct, ProducerProduct, RouteSchedule
+from ..models import CollectionProduct, DriverProfile, ProducerProduct, RouteSchedule, Vehicle
 
 DRIVER_ROLES = {"DRIVER", "COLLECTOR"}
 PRODUCT_CODES = {"MILK": "leche", "WHEY": "suero"}
+OVERRIDE_REASON_MIN = 8
 
 
 def field_driver(user):
@@ -48,16 +49,48 @@ def producer_problem(names):
     return f"Hay productores inactivos o sin el producto programado: {sample}."
 
 
-def linked_vehicle_problem(*, driver, route, vehicle):
+def needs_schedule_override(driver, route, vehicle):
+    return vehicle.route_id != route.pk or vehicle.driver_id != driver.pk
+
+
+def linked_vehicle_problem(*, driver, route, vehicle, override_reason=""):
     if not driver.is_active or driver.role not in DRIVER_ROLES:
         return "Seleccione un conductor activo."
     if not vehicle.active or not route.active:
         return "El vehículo y la ruta deben estar activos."
+    if override_reason:
+        if len(override_reason.strip()) < OVERRIDE_REASON_MIN:
+            return "Indique el motivo del cambio de ruta o placa (mínimo 8 caracteres)."
+        if not vehicle.route_id or not vehicle.route.active:
+            return "Configure una ruta base activa para esta placa antes de usarla en un cambio para el turno."
+        return ""
     if not vehicle.route_id or vehicle.route_id != route.pk:
         return "Vincule esta placa a la ruta seleccionada en Vehículos."
     if not vehicle.driver_id or vehicle.driver_id != driver.pk:
         return "La placa debe estar vinculada al conductor seleccionado."
     return ""
+
+
+def driver_default_assignments(driver_ids):
+    """Snapshot the active fleet and profile routes, without relying on names typed on vehicle records."""
+    ids = set(driver_ids)
+    if not ids:
+        return {}
+    home = {pk: {"routes": set(), "plates": []} for pk in ids}
+    for driver_id, name in DriverProfile.objects.filter(
+        user_id__in=ids, routes__active=True,
+    ).values_list("user_id", "routes__name"):
+        home[driver_id]["routes"].add(name)
+    for driver_id, plate, route, route_active in Vehicle.objects.filter(
+        driver_id__in=ids, active=True,
+    ).values_list("driver_id", "plate", "route__name", "route__active"):
+        home[driver_id]["plates"].append(plate)
+        if route_active:
+            home[driver_id]["routes"].add(route)
+    for values in home.values():
+        values["routes"] = sorted(values["routes"])
+        values["plates"].sort()
+    return home
 
 
 def runnable_plans(user, *, today_only=False):
@@ -68,8 +101,10 @@ def runnable_plans(user, *, today_only=False):
     qs = RouteSchedule.objects.filter(
         driver=user, status=RouteSchedule.Status.PLANNED, scheduled_date__gte=today,
         driver__is_active=True, driver__role__in=DRIVER_ROLES, vehicle__active=True, route__active=True,
-        vehicle__driver_id=F("driver_id"), vehicle__route_id=F("route_id"),
         collection_type__in=product_types, execution__isnull=True,
+    ).filter(
+        Q(vehicle__driver_id=F("driver_id"), vehicle__route_id=F("route_id"))
+        | (Q(vehicle__route__active=True) & ~Q(override_reason="")),
     ).select_related("driver", "route", "vehicle")
     return qs.filter(scheduled_date=today) if today_only else qs
 

@@ -44,6 +44,41 @@ class DailyDispatchTests(TestCase):
         self.assertEqual(self.api.post(reverse("api-v1:route-trip-list"), self.payload(tomorrow)).status_code, 400)
         self.assertFalse(RouteTrip.objects.exists())
 
+    def test_temporary_plate_and_route_use_the_existing_mobile_workflow(self):
+        planned_route = Route.objects.create(name="Ruta de apoyo")
+        self.client.force_login(self.admin)
+        response = self.client.post(reverse("operations:schedule_create"), {
+            "date": self.today.isoformat(),
+            "assignments": json.dumps([{
+                "driver": str(self.driver.pk), "vehicle": str(self.other_vehicle.pk), "route": str(planned_route.pk),
+                "producers": [str(self.producer.pk)], "shift": "DAY", "collection_type": "MILK",
+                "override_reason": "La placa titular está en mantenimiento.",
+            }]),
+        })
+        self.assertEqual(response.status_code, 302)
+        schedule = RouteSchedule.objects.get()
+        config_url = reverse("api-v1:driver-configuration")
+        plan = self.api.get(config_url).data["schedules"][0]
+        self.assertEqual(str(plan["route"]), str(planned_route.pk))
+        self.assertEqual(str(plan["vehicle"]), str(self.other_vehicle.pk))
+        other_api = APIClient()
+        other_api.force_authenticate(self.other)
+        self.assertEqual(other_api.get(config_url).data["schedules"], [])
+        checks = {key: "OK" for key in ("brakes", "tires", "lights", "fluids", "tank_hygiene", "documents", "safety_kit")}
+        from uuid import uuid4
+        inspection = self.api.post(reverse("api-v1:vehicle-inspection-list"), {
+            "external_id": str(uuid4()), "vehicle": str(self.other_vehicle.pk),
+            "odometer_km": "12000", "safe_to_operate": True, **checks,
+        }, format="json")
+        self.assertEqual(inspection.status_code, 201, inspection.data)
+        trip = self.api.post(reverse("api-v1:route-trip-list"), {
+            "route": str(planned_route.pk), "vehicle": str(self.other_vehicle.pk),
+            "inspection": inspection.data["id"], "product": str(default_product()), "schedule": str(schedule.pk),
+        }, format="json")
+        self.assertEqual(trip.status_code, 201, trip.data)
+        self.other_vehicle.refresh_from_db()
+        self.assertEqual((self.other_vehicle.driver_id, self.other_vehicle.route_id), (self.other.pk, self.route.pk))
+
     def test_today_plan_consumed_and_receipts_follow_its_product_and_producers(self):
         outside = Producer.objects.create(name="Productor fuera de ficha", fiscal_category="SMALL")
         # The master assignment is deliberately different from the plan.

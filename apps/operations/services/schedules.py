@@ -27,6 +27,8 @@ def schedule_snapshot(schedule: RouteSchedule) -> dict:
         "producer_ids": [str(value) for value in schedule.producers.values_list("id", flat=True)],
         "producers": list(schedule.producers.values_list("name", flat=True)),
         "notes": schedule.notes,
+        "default_assignment": schedule.default_assignment,
+        "assignment_observation": schedule.assignment_observation,
         "updated_at": timezone.localtime(schedule.updated_at).isoformat() if schedule.updated_at else "",
     }
 
@@ -71,6 +73,8 @@ def schedule_pdf(schedule: RouteSchedule) -> bytes:
         lines.extend(wrap(detail, 92) or [detail])
     if schedule.notes:
         lines += ["", "Observaciones:"] + wrap(schedule.notes, 92)
+    if schedule.assignment_observation:
+        lines += ["", *wrap(schedule.assignment_observation, 92)]
     lines += ["", "Historial de cambios:"]
     for item in schedule.history.select_related("changed_by").order_by("version"):
         actor = item.changed_by.get_full_name() or item.changed_by.username

@@ -11,11 +11,16 @@
   const string = (value, max = 36) => typeof value === 'string' ? value.slice(0, max) : '';
   const catalog = JSON.parse(document.querySelector('#schedule-catalog').textContent);
   const choices = Object.fromEntries(Object.keys(plurals).map(name => [
-    name, catalog[plurals[name]].map(item => ({...item, search: normal(item.label)})),
+    name, catalog[plurals[name]].map(item => ({...item, search: normal([item.label, item.username].filter(Boolean).join(' '))})),
   ]));
   const byId = Object.fromEntries(Object.keys(choices).map(name => [
     name, new Map(choices[name].map(item => [item.id, item])),
   ]));
+  const platesByDriver = new Map();
+  for (const plate of choices.vehicle) {
+    if (!platesByDriver.has(plate.driver)) platesByDriver.set(plate.driver, []);
+    platesByDriver.get(plate.driver).push(plate);
+  }
   const input = take(form, 'planning-assignments');
   const date = form.elements.date;
   const email = form.elements.send_email;
@@ -79,9 +84,14 @@
 
   function compatible(row, field, item) {
     const availableVehicle = v => !reserved(row, 'vehicle', v.id);
-    if (field === 'driver') return choices.vehicle.some(v => v.driver === item.id && availableVehicle(v));
-    if (field === 'route') return choices.vehicle.some(v => v.route === item.id && (!row.driver || v.driver === row.driver) && availableVehicle(v));
-    if (field === 'vehicle') return (!row.driver || item.driver === row.driver) && (!row.route || item.route === row.route);
+    if (row.temporary.checked) {
+      if (field === 'driver') return choices.vehicle.some(v => !v.needs_route && availableVehicle(v));
+      if (field === 'route') return true;
+      if (field === 'vehicle') return !item.needs_route;
+    }
+    if (field === 'driver') return (platesByDriver.get(item.id) || []).some(availableVehicle);
+    if (field === 'route') return choices.vehicle.some(v => v.route === item.id && byId.driver.has(v.driver) && (!row.driver || v.driver === row.driver) && !reserved(row, 'driver', v.driver) && availableVehicle(v));
+    if (field === 'vehicle') return byId.driver.has(item.driver) && (!row.driver || item.driver === row.driver) && (!row.route || item.route === row.route) && !reserved(row, 'driver', item.driver);
     if (field === 'producers') return item.products.includes(row.collection_type === 'WHEY' ? 'suero' : 'leche');
     return true;
   }
@@ -93,13 +103,47 @@
     ));
   }
 
+  function driverUnavailable(row, driver) {
+    if (reserved(row, 'driver', driver.id)) return 'Reservado en este turno';
+    if (row.temporary.checked) return compatible(row, 'driver', driver) ? '' : 'Sin placas disponibles para el turno';
+    const plates = platesByDriver.get(driver.id) || [];
+    if (plates.some(vehicle => !reserved(row, 'vehicle', vehicle.id))) return '';
+    if (plates.length) return 'Placas reservadas en este turno';
+    if (driver.plates_without_route?.length) {
+      const shown = driver.plates_without_route.slice(0, 2).join(', ');
+      return `Placa sin ruta activa: ${shown}${driver.plates_without_route.length > 2 ? '…' : ''}`;
+    }
+    return 'Sin placa activa vinculada';
+  }
+
+  function renderDrivers(row, query) {
+    const entries = choices.driver
+      .filter(item => !query || item.search.includes(query) || item.id === row.driver)
+      .map(item => ({item, reason: driverUnavailable(row, item)}));
+    const options = [new Option('Seleccione conductor', '')];
+    let available = 0;
+    for (const {item, reason} of [...entries.filter(item => !item.reason), ...entries.filter(item => item.reason)]) {
+      const option = new Option(reason ? `${item.label} · ${reason}` : item.label, item.id);
+      option.disabled = Boolean(reason) && item.id !== row.driver;
+      options.push(option);
+      if (!reason) available++;
+    }
+    if (row.driver && !byId.driver.has(row.driver)) options.push(new Option('Conductor inactivo o no disponible', row.driver));
+    row.selects.driver.replaceChildren(...options);
+    row.selects.driver.value = row.driver;
+    row.counts.driver.textContent = entries.length
+      ? `${available} disponibles · ${entries.length - available} no disponibles`
+      : (choices.driver.length ? 'No hay coincidencias.' : 'No hay usuarios activos con rol Conductor o Recolector.');
+  }
+
   function renderSelect(row, field) {
     const select = row.selects[field];
     const current = row[field];
-    const free = freeChoices(row, field);
-    const suggested = field === 'driver' ? [] : free.filter(item => related(row, field, item));
-    const narrowed = !row.other.checked && suggested.length > 0;
     const query = normal(row.searches[field].value);
+    if (field === 'driver') { renderDrivers(row, query); return; }
+    const free = freeChoices(row, field);
+    const suggested = free.filter(item => related(row, field, item));
+    const narrowed = suggested.length > 0;
     const available = narrowed ? suggested : free;
     const visible = available.filter(item => !query || item.search.includes(query) || item.id === current);
     const options = [new Option(`Seleccione ${resourceName[field]}`, '')];
@@ -107,7 +151,7 @@
       const item = byId[field].get(current);
       options.push(new Option(item?.label || 'Opción ya no disponible', current));
     }
-    options.push(...visible.map(item => new Option(item.label, item.id)));
+    options.push(...visible.map(item => new Option(item.needs_route ? `${item.label} · falta vincular ruta` : item.label, item.id)));
     select.replaceChildren(...options);
     select.value = current;
     row.counts[field].textContent = narrowed
@@ -121,8 +165,10 @@
   }
 
   function fillSuggestions(row, manuallyChanged = '') {
+    if (row.temporary.checked) return;
     for (const field of ['route', 'vehicle']) {
-      if (row.auto[field] && (!related(row, field, byId[field].get(row[field]) || {}) || reserved(row, field, row[field]))) {
+      const item = byId[field].get(row[field]);
+      if (row.auto[field] && (!item || !related(row, field, item) || !compatible(row, field, item) || reserved(row, field, row[field]))) {
         row[field] = '';
         row.auto[field] = false;
         updateTally();
@@ -135,6 +181,12 @@
           updateTally();
         }
       }
+    }
+    const truck = byId.vehicle.get(row.vehicle);
+    if (truck && !row.driver && !reserved(row, 'driver', truck.driver)) {
+      row.driver = truck.driver;
+      row.searches.driver.value = '';
+      updateTally();
     }
   }
 
@@ -201,6 +253,30 @@
     ];
   }
 
+  function changesDefault(row) {
+    const plate = byId.vehicle.get(row.vehicle);
+    return Boolean(row.temporary.checked && plate && row.driver && row.route
+      && (row.driver !== plate.driver || row.route !== plate.route));
+  }
+
+  function renderOverride(row) {
+    const panel = take(row.el, 'override-panel');
+    panel.hidden = !row.temporary.checked;
+    const differs = changesDefault(row);
+    row.overrideReason.required = differs;
+    row.overrideReason.disabled = !differs;
+    take(row.el, 'override-reason-field').hidden = !differs;
+    if (panel.hidden) return;
+    const driver = byId.driver.get(row.driver);
+    const route = byId.route.get(row.route);
+    const plate = byId.vehicle.get(row.vehicle);
+    const defaultRoutes = driver?.routes?.map(id => byId.route.get(id)?.label).filter(Boolean).join(', ') || 'sin rutas base';
+    const defaultPlates = driver?.base_plates?.join(', ') || 'sin placas base';
+    take(row.el, 'override-comparison').textContent = driver
+      ? `Rutas base: ${defaultRoutes}. Placas base: ${defaultPlates}. Para este turno: ${route?.label || 'ruta por seleccionar'} · ${plate?.plate || 'placa por seleccionar'}.${differs ? ' Escriba el motivo del cambio.' : ''}`
+      : 'Seleccione el conductor para comparar su asignación base con este turno.';
+  }
+
   function renderRow(row, index, {keepFocus = false} = {}) {
     take(row.el, 'row-title').textContent = `Asignación ${index + 1}`;
     take(row.el, 'remove').disabled = rows.length <= 1;
@@ -214,8 +290,25 @@
       : '';
 
     const note = take(row.el, 'assignment-warning');
-    note.hidden = true;
+    const driver = byId.driver.get(row.driver);
+    const warning = driver ? driverUnavailable(row, driver)
+      : (choices.driver.length && !freeChoices(row, 'driver').length
+        ? 'No hay conductores disponibles para este turno. Revise los motivos en el selector o pruebe otro turno.' : '');
+    note.hidden = !warning;
+    note.textContent = warning;
 
+    renderOverride(row);
+    const truck = byId.vehicle.get(row.vehicle);
+    const pending = !row.temporary.checked && truck?.needs_route && truck.route === row.route && truck.driver === row.driver ? truck.id : '';
+    if (pending !== row.confirmedPlate) row.completeRoute.checked = false;
+    row.confirmedPlate = pending;
+    row.completeRoute.disabled = !pending;
+    row.completeRoute.required = Boolean(pending);
+    take(row.el, 'complete-route-option').hidden = !pending;
+    if (pending) {
+      take(row.el, 'complete-route-label').textContent =
+        `Al guardar, vincular la placa ${truck.label} a la ruta ${byId.route.get(row.route).label}, tomada de la ficha del conductor.`;
+    }
   }
 
   function status() {
@@ -247,9 +340,14 @@
         : [],
       auto: {route: false, vehicle: false},
       other: take(el, 'other'), notes: take(el, 'notes'),
+      completeRoute: take(el, 'complete-route'), confirmedPlate: string(data.vehicle),
+      temporary: take(el, 'temporary-assignment'), overrideReason: take(el, 'override-reason'),
       producerSearch: take(el, 'producer-search'),
       selects: {}, searches: {}, counts: {}, page: 1,
     };
+    row.completeRoute.checked = data.complete_vehicle_route === true;
+    row.temporary.checked = data.override_mode === true || Boolean(data.override_reason);
+    row.overrideReason.value = string(data.override_reason, 500);
     rows.push(row);
     container.append(el);
     sequence++;
@@ -278,21 +376,26 @@
         row[field] = select.value;
         row.auto[field] = false;
         search.value = '';
-        if (field === 'driver') {
+        if (field === 'driver' && !row.temporary.checked) {
           for (const link of ['route', 'vehicle']) {
-            if (row.auto[link] || !compatible(row, link, byId[link].get(row[link]) || {})) row[link] = '';
+            const choice = byId[link].get(row[link]);
+            if (!row.driver || !choice || row.auto[link] || !compatible(row, link, choice)) row[link] = '';
             row.auto[link] = false;
             row.searches[link].value = '';
           }
         }
-        if (field === 'route') {
+        if (field === 'route' && !row.temporary.checked) {
           row.searches.vehicle.value = '';
           if (row.vehicle && !compatible(row, 'vehicle', byId.vehicle.get(row.vehicle))) row.vehicle = '';
         }
-        if (field === 'vehicle' && row.vehicle) {
+        if (field === 'vehicle' && row.vehicle && !row.temporary.checked) {
           const truck = byId.vehicle.get(row.vehicle);
-          row.driver = truck.driver;
-          row.route = truck.route;
+          if (truck) {
+            row.driver = truck.driver;
+            row.route = truck.route;
+            row.searches.driver.value = '';
+            row.searches.route.value = '';
+          }
         }
         row.page = 1;
         updateTally();
@@ -301,6 +404,20 @@
       });
     }
     row.notes.value = string(data.notes, 1500);
+    row.temporary.addEventListener('change', () => {
+      row.completeRoute.checked = false;
+      if (!row.temporary.checked) {
+        const plate = byId.vehicle.get(row.vehicle);
+        if (plate && (row.driver !== plate.driver || row.route !== plate.route)) row.vehicle = '';
+        if (row.route && !compatible(row, 'route', byId.route.get(row.route) || {})) row.route = '';
+        row.auto = {route: false, vehicle: false};
+        updateTally();
+        fillSuggestions(row);
+      } else if (byId.vehicle.get(row.vehicle)?.needs_route) {
+        row.vehicle = '';
+      }
+      refresh();
+    });
     take(el, 'notes-details').open = !!row.notes.value;
     row.other.addEventListener('change', () => { row.page = 1; renderRow(row, rows.indexOf(row)); });
     row.producerSearch.addEventListener('input', () => { row.page = 1; renderProducers(row); });
@@ -365,6 +482,8 @@
       booked = data.bookings;
       bookedDate = selected;
       daySummary();
+      updateTally();
+      for (const row of rows) if (row.driver && (!row.vehicle || !row.route)) fillSuggestions(row);
     } catch {
       if (lookup !== requestNumber) return;
       availability.textContent = 'No se pudo consultar la disponibilidad de esta fecha.';
@@ -398,6 +517,8 @@
     input.value = JSON.stringify(rows.map(row => ({
       shift: row.shift, collection_type: row.collection_type,
       driver: row.driver, route: row.route, vehicle: row.vehicle,
+      complete_vehicle_route: !row.completeRoute.disabled && row.completeRoute.checked,
+      override_mode: row.temporary.checked, override_reason: changesDefault(row) ? row.overrideReason.value : '',
       producers: row.producers, notes: row.notes.value,
     })));
     saving = true;

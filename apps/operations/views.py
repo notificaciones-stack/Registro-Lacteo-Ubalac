@@ -117,11 +117,29 @@ def lock_selected_vehicles(form, user):
 
 def save_driver_assignments(form, user):
     profile = form.save()
-    selected = set(form.cleaned_data["vehicles"].values_list("pk", flat=True))
+    route_by_vehicle = form.cleaned_data["vehicle_route_ids"]
+    profile.routes.set(form.cleaned_data["base_route_ids"])
     now = timezone.now()
-    Vehicle.objects.filter(driver=user).exclude(pk__in=selected).update(driver=None, updated_at=now)
-    Vehicle.objects.filter(pk__in=selected).update(driver=user, driver_name=user.get_full_name() or user.username, driver_document=profile.document_number, driver_phone=profile.phone, updated_at=now)
+    Vehicle.objects.filter(driver=user).exclude(pk__in=route_by_vehicle).update(driver=None, updated_at=now)
+    plates_by_route = {}
+    for plate, route in route_by_vehicle.items():
+        plates_by_route.setdefault(route, []).append(plate)
+    for route, plates in plates_by_route.items():
+        Vehicle.objects.filter(pk__in=plates).update(
+            route_id=route, driver=user, driver_name=user.get_full_name() or user.username,
+            driver_document=profile.document_number, driver_phone=profile.phone, updated_at=now,
+        )
     return profile
+
+
+def driver_assignment_audit(profile, user):
+    return {
+        "driver": user.username,
+        "routes": list(profile.routes.values_list("name", flat=True)),
+        "plates": [{
+            "plate": plate, "route": route,
+        } for plate, route in Vehicle.objects.filter(driver=user).values_list("plate", "route__name")],
+    }
 
 
 class DriverCreateView(DriverModuleGateMixin, RoleRequiredMixin, FormView):
@@ -149,7 +167,8 @@ class DriverCreateView(DriverModuleGateMixin, RoleRequiredMixin, FormView):
             profile = save_driver_assignments(form, user)
             profile.encrypted_login_password = encrypt_driver_password(form.cleaned_data["password1"])
             profile.save(update_fields=["encrypted_login_password", "updated_at"])
-            record_event(actor=self.request.user, action=AuditEvent.Action.CREATE, instance=profile, changes={"driver": user.username, "routes": list(profile.routes.values_list("name", flat=True)), "vehicles": list(Vehicle.objects.filter(driver=user).values_list("plate", flat=True))}, request=self.request)
+            record_event(actor=self.request.user, action=AuditEvent.Action.CREATE, instance=profile,
+                         changes=driver_assignment_audit(profile, user), request=self.request)
         return render(self.request, "operations/driver_password_issued.html", {"driver": user, "issued_password": form.cleaned_data["password1"], "created": True})
 
 
@@ -197,7 +216,7 @@ class DriverDetailView(DriverModuleGateMixin, RoleRequiredMixin, DetailView):
         context = super().get_context_data(**kwargs)
         profile = driver_profile(self.object)
         visible_password = get_visible_driver_password(profile) if access_for(self.request.user).allows("drivers", EDIT) else None
-        context.update(profile=profile, visible_password=visible_password, routes=assigned_routes(self.object), vehicles=assigned_vehicles(self.object), producers=assigned_producers(self.object))
+        context.update(profile=profile, visible_password=visible_password, routes=assigned_routes(self.object), vehicles=assigned_vehicles(self.object).select_related("route"), producers=assigned_producers(self.object))
         return context
 
 
@@ -208,7 +227,7 @@ class DriverSelfView(RoleRequiredMixin, TemplateView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         user = self.request.user
-        context.update(driver=user, profile=driver_profile(user), routes=assigned_routes(user), vehicles=assigned_vehicles(user), producers=assigned_producers(user), own_profile=True)
+        context.update(driver=user, profile=driver_profile(user), routes=assigned_routes(user), vehicles=assigned_vehicles(user).select_related("route"), producers=assigned_producers(user), own_profile=True)
         return context
 
 
@@ -242,7 +261,8 @@ class DriverConfigurationView(DriverModuleGateMixin, RoleRequiredMixin, FormView
             user.email = form.cleaned_data["email"]
             user.save(update_fields=["first_name", "last_name", "username", "email"])
             profile = save_driver_assignments(form, user)
-            record_event(actor=self.request.user, action=AuditEvent.Action.UPDATE, instance=profile, changes={"driver": user.username, "routes": list(profile.routes.values_list("name", flat=True)), "vehicles": list(Vehicle.objects.filter(driver=user).values_list("plate", flat=True))}, request=self.request)
+            record_event(actor=self.request.user, action=AuditEvent.Action.UPDATE, instance=profile,
+                         changes=driver_assignment_audit(profile, user), request=self.request)
         messages.success(self.request, "Configuración del conductor actualizada.")
         return HttpResponseRedirect(reverse("operations:driver_detail", kwargs={"pk": self.driver.pk}))
 

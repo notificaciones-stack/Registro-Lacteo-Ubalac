@@ -31,6 +31,8 @@ class AssignmentForm(forms.Form):
     driver = forms.UUIDField(label="Conductor")
     vehicle = forms.UUIDField(label="Camión")
     route = forms.UUIDField(label="Ruta")
+    complete_vehicle_route = forms.BooleanField(label="Vincular la ruta de la placa", required=False)
+    override_reason = forms.CharField(label="Motivo del cambio para el turno", max_length=500, required=False)
     notes = forms.CharField(label="Observaciones", required=False, max_length=1500)
     producers = forms.JSONField(label="Productores")
 
@@ -63,8 +65,8 @@ class ScheduleBatchForm(ScheduleDayForm):
         for index, row in enumerate(rows, start=1):
             if not isinstance(row, dict) or any(
                 not isinstance(row.get(name, ""), str)
-                for name in ("shift", "collection_type", "driver", "vehicle", "route", "notes")
-            ) or not isinstance(row.get("producers"), list):
+                for name in ("shift", "collection_type", "driver", "vehicle", "route", "notes", "override_reason")
+            ) or not isinstance(row.get("producers"), list) or not isinstance(row.get("complete_vehicle_route", False), bool):
                 errors.append(f"Asignación {index}: revise los campos de la selección.")
                 continue
             form = AssignmentForm(row)

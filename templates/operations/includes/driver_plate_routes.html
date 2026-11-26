@@ -1,0 +1,8 @@
+<fieldset class="planner-producers">
+  <legend>Rutas por placa</legend>
+  <p class="help-text">Seleccione la ruta base de cada placa marcada. Si a una placa le falta ruta y marca una sola ruta base, se propone esa ruta.</p>
+  {{ form.plate_routes }}{{ form.plate_routes.errors }}
+  <div class="driver-form-grid" data-driver-plate-list></div>
+  <p class="help-text" data-driver-plate-empty>Marque una placa arriba para configurar su ruta.</p>
+</fieldset>
+{{ form.plate_catalog|json_script:"driver-plate-catalog" }}

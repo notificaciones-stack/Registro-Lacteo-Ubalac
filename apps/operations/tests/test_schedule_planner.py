@@ -10,7 +10,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from openpyxl import load_workbook
 
-from apps.accounts.models import User
+from apps.accounts.models import ModuleRule, User
 from apps.auditlog.models import AuditEvent
 from apps.operations.email_backend import ResendEmailBackend
 from apps.operations.models import (
@@ -87,6 +87,83 @@ class PlanningWorkflowTests(TestCase):
         self.assertContains(invalid, "Hay productores inactivos o sin el producto programado")
         self.assertFalse(RouteSchedule.objects.exists())
         self.assertEqual(self.post_plan(self.row(0)).status_code, 302)
+
+    def test_complete_the_only_profile_route_when_confirmed_and_batch_is_valid(self):
+        plate = self.vehicles[0]
+        Vehicle.objects.filter(pk=plate.pk).update(route=None)
+        view = self.client.get(reverse("operations:schedule_create"))
+        entry = next(row for row in view.context["catalog"]["vehicles"] if row["id"] == str(plate.pk))
+        self.assertTrue(entry["needs_route"])
+        self.assertEqual(entry["route"], str(self.routes[0].pk))
+
+        self.assertContains(self.post_plan(self.row()), "Vincule esta placa a la ruta")
+        confirm = self.row(complete_vehicle_route=True)
+        self.assertContains(self.post_plan(confirm, self.row(1, producers=confirm["producers"])), "Ya está reservado")
+        self.assertFalse(RouteSchedule.objects.exists())
+        plate.refresh_from_db()
+        self.assertIsNone(plate.route_id)
+
+        self.assertEqual(self.post_plan(confirm).status_code, 302)
+        plate.refresh_from_db()
+        self.assertEqual(plate.route_id, self.routes[0].pk)
+        self.assertEqual(RouteSchedule.objects.get().driver, self.drivers[0])
+        self.assertTrue(AuditEvent.objects.filter(entity_type="operations.Vehicle", entity_id=str(plate.pk),
+                                                  action=AuditEvent.Action.UPDATE).exists())
+
+    def test_ambiguous_profile_routes_are_not_used_even_when_confirmed(self):
+        plate = self.vehicles[0]
+        Vehicle.objects.filter(pk=plate.pk).update(route=None)
+        self.drivers[0].driver_profile.routes.add(self.routes[1])
+        view = self.client.get(reverse("operations:schedule_create"))
+        entry = next(row for row in view.context["catalog"]["drivers"] if row["id"] == str(self.drivers[0].pk))
+        self.assertEqual(entry["plates_without_route"], [plate.plate])
+        self.assertNotIn(str(plate.pk), {row["id"] for row in view.context["catalog"]["vehicles"]})
+        self.assertContains(self.post_plan(self.row(complete_vehicle_route=True)), "No se puede completar el vínculo")
+        self.assertFalse(RouteSchedule.objects.exists())
+
+    def test_planning_editor_without_fleet_access_cannot_complete_vehicle_route(self):
+        plate = self.vehicles[0]
+        Vehicle.objects.filter(pk=plate.pk).update(route=None)
+        ModuleRule.objects.create(user=self.supervisor, module="vehicles", level="VIEW")
+        editor = self.client.get(reverse("operations:schedule_create"))
+        self.assertNotIn(str(plate.pk), {row["id"] for row in editor.context["catalog"]["vehicles"]})
+        denied = self.post_plan(self.row(complete_vehicle_route=True))
+        self.assertContains(denied, "permiso de edición en Vehículos")
+        self.assertFalse(RouteSchedule.objects.exists())
+        plate.refresh_from_db()
+        self.assertIsNone(plate.route_id)
+
+    def test_temporary_assignment_records_the_base_in_detail_and_excel(self):
+        plate = self.vehicles[1]
+        row = self.row(vehicle=str(plate.pk), route=str(self.routes[2].pk))
+        self.assertContains(self.post_plan(row), "Vincule esta placa a la ruta")
+        self.assertContains(self.post_plan({**row, "override_reason": "falla"}), "mínimo 8 caracteres")
+        reason = "La placa habitual entró a taller."
+        row["override_reason"] = reason
+        self.assertEqual(self.post_plan(row).status_code, 302)
+        schedule = RouteSchedule.objects.get()
+        self.assertEqual(schedule.default_assignment, {"routes": ["RUTA 0"], "plates": ["PLN100"]})
+        self.assertEqual(schedule.override_reason, reason)
+        self.assertEqual(schedule.dispatch_warning, "")
+        plate.refresh_from_db()
+        self.assertEqual((plate.driver_id, plate.route_id), (self.drivers[1].pk, self.routes[1].pk))
+        self.assertContains(self.post_plan(self.row(1)), "Ya está reservado")
+
+        self.drivers[0].driver_profile.routes.add(self.routes[2])
+        edited = self.client.post(reverse("operations:schedule_update", args=[schedule.pk]), {
+            **row, "scheduled_date": self.day.isoformat(), "status": "PLANNED",
+            "change_reason": "Actualizo una nota del despacho", "notes": "Salida por portería.",
+        })
+        self.assertEqual(edited.status_code, 302, getattr(edited, "context", None))
+        schedule.refresh_from_db()
+        self.assertEqual(schedule.default_assignment, {"routes": ["RUTA 0"], "plates": ["PLN100"]})
+        response = self.client.get(reverse("operations:schedule_detail", args=[schedule.pk]))
+        self.assertContains(response, schedule.assignment_observation)
+        self.assertEqual(schedule.history.first().snapshot["assignment_observation"], schedule.assignment_observation)
+        excel = self.client.get(reverse("operations:schedule_excel"), {"date": self.day})
+        sheet = load_workbook(BytesIO(excel.content))["Programación"]
+        self.assertIn(f"Ruta programada: RUTA 2. Placa programada: PLN101. Motivo: {reason}", sheet["K5"].value)
+        self.assertEqual(sheet["J5"].value, "Programada")
 
     def test_batch_email_contains_whole_date_and_exports_typed_tables(self):
         self.assertEqual(self.post_plan(self.row(2, collection_type="WHEY")).status_code, 302)

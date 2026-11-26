@@ -32,7 +32,8 @@
     </div>
     <div>
       <h2>Disponibilidad por turno</h2>
-      <p class="help-text">Cada placa debe estar vinculada a su ruta y conductor. Una ruta admite varias placas. Conductor y placa solo se reservan una vez por turno; los productores se reservan por producto.</p>
+      <p class="help-text">Seleccione primero un conductor o una placa. Cada placa debe tener un conductor y una ruta activos. Una ruta admite varias placas; un conductor o una placa solo se pueden reservar una vez por turno.</p>
+      <p class="help-text">El selector indica si un conductor ya está reservado o si le falta una placa lista. {% if can_view_vehicles %}<a href="{% url 'operations:vehicle_list' %}" target="_blank" rel="noopener">Revisar el maestro de vehículos</a>.{% endif %}</p>
       <p class="planner-availability" data-availability role="status" aria-live="polite"></p>
       <button class="button button-secondary" type="button" data-retry hidden>Volver a consultar</button>
     </div>
@@ -90,8 +91,18 @@
         <small class="help-text" data-choice-count></small>
       </div>
     </div>
+    <label class="planner-check"><input type="checkbox" data-temporary-assignment><span>Cambiar ruta o placa solo para este turno</span></label>
+    <div class="planner-warning" data-override-panel hidden>
+      <p data-override-comparison aria-live="polite"></p>
+      <label class="field" data-override-reason-field hidden><span>Motivo del cambio *</span>
+        <textarea data-override-reason rows="2" minlength="8" maxlength="500" placeholder="Ejemplo: la placa habitual está en mantenimiento."></textarea>
+      </label>
+    </div>
+    <label class="planner-check planner-warning" data-complete-route-option hidden>
+      <input type="checkbox" data-complete-route><span data-complete-route-label></span>
+    </label>
     <label class="planner-check"><input type="checkbox" data-other><span>Ver también otros productores disponibles</span></label>
-    <p class="planner-warning" data-assignment-warning hidden></p>
+    <p class="planner-warning" data-assignment-warning role="status" hidden></p>
     <p class="planner-warning planner-conflict" data-conflict hidden></p>
 
     <fieldset class="planner-producers">

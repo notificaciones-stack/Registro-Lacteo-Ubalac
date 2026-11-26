@@ -18,6 +18,10 @@ document.querySelectorAll('form[data-confirm-driver]').forEach((form) => {
       }
     }
     for (const field of fields) {
+      if (field.name === 'plate_routes') {
+        if (field.dataset.routeChanges) changes.push(`Rutas por placa: ${field.dataset.routeChanges}`);
+        continue;
+      }
       if (field.type === 'checkbox' || field.name === 'password2' || Object.hasOwn(labels, field.name) || initial.get(field) === field.value) continue;
       if (field.type === 'password') changes.push('Contraseña del conductor: se establecerá una nueva clave');
       else changes.push(`${title(field)}: «${initial.get(field) || 'vacío'}» → «${field.value || 'vacío'}»`);

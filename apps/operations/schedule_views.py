@@ -10,11 +10,12 @@ from django.views.generic import DetailView, FormView, ListView, UpdateView
 
 from apps.accounts.mixins import RoleRequiredMixin
 from apps.accounts.models import User
+from apps.accounts.module_access import EDIT, VIEW, access_for
 from apps.auditlog.models import AuditEvent
 from apps.auditlog.services import record_event
 
 from .forms import RouteScheduleForm
-from .models import RouteSchedule
+from .models import RouteSchedule, Vehicle
 from .schedule_forms import ScheduleBatchForm, ScheduleDayForm, ScheduleListFilters
 from .services.notifications import schedule_email_recipients
 from .services.planning import (
@@ -69,7 +70,7 @@ class RouteScheduleListView(RoleRequiredMixin, ListView):
         self.filters = ScheduleListFilters(params)
         self.query = params.get("q", "").strip()
         qs = (
-            super().get_queryset().select_related("driver", "route", "vehicle", "execution")
+            super().get_queryset().select_related("driver", "route", "vehicle__route", "execution")
             .annotate(producer_count=Count("producers"))
             .order_by("-scheduled_date", "shift", "route__name", "vehicle__plate", "pk")
         )
@@ -116,8 +117,10 @@ class RouteScheduleCreateView(RoleRequiredMixin, FormView):
         form = context["form"]
         date_form = ScheduleDayForm({"date": form["date"].value()})
         day = date_form.cleaned_data["date"] if date_form.is_valid() else None
+        access = access_for(self.request.user)
         context.update(
-            catalog=planning_catalog(), occupied=bookings(day) if day else [],
+            catalog=planning_catalog(can_complete_route=access.allows("vehicles", EDIT)),
+            can_view_vehicles=access.allows("vehicles", VIEW), occupied=bookings(day) if day else [],
             occupied_date=day.isoformat() if day else "",
             recipients_configured=bool(schedule_email_recipients()),
         )
@@ -158,6 +161,22 @@ class RouteScheduleUpdateView(RoleRequiredMixin, UpdateView):
     form_class = RouteScheduleForm
     template_name = "operations/schedule_form.html"
 
+    def get_context_data(self, **kwargs):
+        from .services.dispatch import driver_default_assignments
+        context = super().get_context_data(**kwargs)
+        for field in ("driver", "route", "vehicle"):
+            context["form"].fields[field].widget.attrs["data-search-managed"] = ""
+        context["linked_plates"] = {
+            str(pk): {"driver": str(driver or ""), "route": str(route)}
+            for pk, driver, route in Vehicle.objects.filter(active=True, route__active=True).values_list("pk", "driver_id", "route_id")
+        }
+        context["driver_baselines"] = {
+            str(pk): value for pk, value in driver_default_assignments(User.objects.filter(
+                is_active=True, role__in=(User.Role.DRIVER, User.Role.COLLECTOR),
+            ).values_list("pk", flat=True)).items()
+        }
+        return context
+
     def form_valid(self, form):
         with transaction.atomic():
             previous = RouteSchedule.objects.select_for_update().get(pk=self.object.pk)
@@ -182,7 +201,8 @@ class RouteScheduleUpdateView(RoleRequiredMixin, UpdateView):
             response = super().form_valid(form)
             record_schedule_history(self.object, self.request.user, form.cleaned_data["change_reason"])
             record_event(actor=self.request.user, action=AuditEvent.Action.UPDATE, instance=self.object,
-                         changes={"reason": form.cleaned_data["change_reason"]}, request=self.request)
+                         changes={"reason": form.cleaned_data["change_reason"],
+                                  "assignment_observation": self.object.assignment_observation}, request=self.request)
             for changed_day in {previous.scheduled_date, day}:
                 supersede_schedule_email(changed_day)
         messages.success(self.request, "Asignación actualizada. Puede enviar el Excel actualizado desde la programación de la fecha.")

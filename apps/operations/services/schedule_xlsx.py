@@ -15,7 +15,7 @@ XLSX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml
 def schedules_for_day(day):
     return (
         RouteSchedule.objects.filter(scheduled_date=day)
-        .select_related("driver", "route", "vehicle", "execution")
+        .select_related("driver", "route", "vehicle__route", "execution")
         .prefetch_related("producers")
         .order_by("shift", "route__name", "vehicle__plate", "pk")
     )
@@ -101,7 +101,9 @@ def schedule_xlsx(day, schedules) -> bytes:
         ]
         warning = schedule.dispatch_warning
         status = "Revisar vínculos" if warning else schedule.get_status_display()
-        day_rows.append([*common, len(producers), preview, status, " · ".join(filter(None, (warning, schedule.notes)))])
+        day_rows.append([*common, len(producers), preview, status, " · ".join(
+            filter(None, (warning, schedule.assignment_observation, schedule.notes)),
+        )])
         producer_rows.extend([*common, p.name, p.farm_name, p.village, status] for p in producers)
         active_count += schedule.status != RouteSchedule.Status.CANCELLED
 
