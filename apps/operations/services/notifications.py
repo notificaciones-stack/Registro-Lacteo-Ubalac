@@ -45,6 +45,12 @@ def deliver_notification(pk):
             except Exception as exc:
                 item.last_error = type(exc).__name__
                 logger.warning("Notificación %s pendiente: %s", item.pk, type(exc).__name__)
+            if item.key.startswith("producer-request:"):
+                from ..models import ProducerRequest
+                ProducerRequest.objects.filter(external_id=item.key.split(":", 1)[1]).update(
+                    email_status=ProducerRequest.EmailStatus.SENT if item.sent_at else ProducerRequest.EmailStatus.FAILED,
+                    emailed_at=item.sent_at,
+                )
             item.save(update_fields=["attempts", "recipients", "sent_at", "last_error", "updated_at"])
     except Exception:
         logger.exception("No se pudo procesar notificación %s", pk)

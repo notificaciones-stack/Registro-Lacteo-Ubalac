@@ -13,6 +13,12 @@ from .factories import make_producer, make_user, make_vehicle
 
 class ReviewWorkflowTests(TestCase):
     def setUp(self):
+        from datetime import datetime, time
+        from unittest.mock import patch
+        now = timezone.make_aware(datetime.combine(timezone.localdate(), time(13)))
+        clock = patch("django.utils.timezone.now", return_value=now)
+        clock.start()
+        self.addCleanup(clock.stop)
         self.admin = make_user(username="review-admin", role=User.Role.ADMIN)
         self.driver = make_user(username="review-driver", role=User.Role.DRIVER)
         self.route = Route.objects.create(name="Revision")

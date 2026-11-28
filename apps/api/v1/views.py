@@ -5,7 +5,7 @@ from django.core.mail import send_mail
 from django.contrib.auth.models import update_last_login
 from django.db import connection, transaction
 from django.utils import timezone
-from rest_framework import mixins, status, viewsets
+from rest_framework import serializers, mixins, status, viewsets
 from rest_framework.authtoken.models import Token
 from rest_framework.authtoken.serializers import AuthTokenSerializer
 from rest_framework.decorators import action
@@ -40,36 +40,21 @@ class ProducerRequestViewSet(mixins.ListModelMixin, mixins.CreateModelMixin, vie
         return super().get_queryset().filter(requested_by=self.request.user)
 
     def create(self, request):
-        if not settings.ACCOUNTING_NOTIFICATION_EMAILS:
-            return Response({"detail": "No se ha configurado el correo del equipo contable. Conserve la solicitud pendiente y reintente."}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        from apps.operations.services.notifications import enqueue_notification
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        external_id = serializer.validated_data["external_id"]
-        existing = ProducerRequest.objects.filter(external_id=external_id).first()
-        if existing and existing.requested_by_id != request.user.pk:
-            return Response({"detail": "Identificador ya registrado por otro usuario."}, status=status.HTTP_409_CONFLICT)
-        item = existing or serializer.save(requested_by=request.user)
-        if item.email_status != ProducerRequest.EmailStatus.SENT:
-            body = (
-                f"Solicitud de alta de productor (sin crear el productor automáticamente)\n"
-                f"Conductor: {request.user.get_full_name() or request.user.username} ({request.user.username})\n"
-                f"Nombre: {item.name}\nDocumento: {item.document_number}\nFinca: {item.farm_name}\n"
-                f"Clasificación: {item.get_fiscal_category_display()}\nTipo documento: {item.document_type}\nProductos: {', '.join(item.requested_products)}\n"
-                f"Teléfono: {item.phone}\nMunicipio: {item.municipality}\nVereda: {item.village}\n"
-                f"Observaciones: {item.notes}\nReferencia: {item.external_id}\n"
-                "Revise la información y cree el productor desde la plataforma si corresponde."
-            )
-            try:
-                if send_mail("UBALAC · Solicitud de nuevo productor", body, settings.DEFAULT_FROM_EMAIL, settings.ACCOUNTING_NOTIFICATION_EMAILS, fail_silently=False) != 1:
-                    raise RuntimeError("El proveedor de correo no confirmó el envío")
-            except Exception:
-                item.email_status = ProducerRequest.EmailStatus.FAILED
-                item.save(update_fields=["email_status", "updated_at"])
-                return Response({"detail": "No se pudo enviar el correo. La solicitud sigue pendiente; reintente sincronizar."}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
-            item.email_status = ProducerRequest.EmailStatus.SENT
-            item.emailed_at = timezone.now()
-            item.save(update_fields=["email_status", "emailed_at", "updated_at"])
-        return Response(self.get_serializer(item).data, status=status.HTTP_200_OK if existing else status.HTTP_201_CREATED)
+        values = serializer.validated_data.copy()
+        external_id = values.pop("external_id")
+        with transaction.atomic():
+            item, created = ProducerRequest.objects.get_or_create(external_id=external_id, defaults={"requested_by": request.user, **values})
+            if item.requested_by_id != request.user.pk:
+                return Response({"detail": "Identificador ya registrado por otro usuario."}, status=409)
+            if created:
+                enqueue_notification(key=f"producer-request:{item.external_id}", subject="UBALAC · Solicitud de productor",
+                    body=f"Solicitud {item.pk}. Revísela en la bandeja de productores de UBALAC.",
+                    recipients=settings.ACCOUNTING_NOTIFICATION_EMAILS)
+        item.refresh_from_db()
+        return Response(self.get_serializer(item).data, status=201 if created else 200)
 
 
 class HealthCheckView(APIView):
@@ -92,7 +77,7 @@ class ProductViewSet(viewsets.ReadOnlyModelViewSet):
         qs = super().get_queryset()
         if field_driver(self.request.user):
             plans = runnable_plans(self.request.user, today_only=True).values_list("collection_type", flat=True)
-            return qs.filter(code__in={PRODUCT_CODES[kind] for kind in plans})
+            return qs.filter(family__in=plans)
         return qs
 
 
@@ -203,7 +188,7 @@ class RouteViewSet(viewsets.ReadOnlyModelViewSet):
 
     def get_queryset(self):
         if field_driver(self.request.user):
-            return self.queryset.filter(pk__in=runnable_plans(self.request.user, today_only=True).order_by().values("route_id"))
+            return self.queryset.filter(pk__in={r.pk for plan in runnable_plans(self.request.user, today_only=True) for r in plan.scheduled_routes})
         return self.queryset
 
 
@@ -226,9 +211,9 @@ class DriverConfigurationView(APIView):
         if active_plan:
             context_plans.append(active_plan)
         producer_ids = {producer.pk for plan in context_plans for producer in plan.producers.all()}
-        product_codes = {PRODUCT_CODES[plan.collection_type] for plan in context_plans}
-        products = list(CollectionProduct.objects.filter(active=True, code__in=product_codes))
-        routes = {plan.route_id: plan.route for plan in context_plans}
+        product_families = {plan.collection_type for plan in context_plans}
+        products = list(CollectionProduct.objects.filter(active=True, family__in=product_families))
+        routes = {route.pk: route for plan in context_plans for route in plan.scheduled_routes}
         vehicles = {plan.vehicle_id: plan.vehicle for plan in context_plans}
         if active_trip:
             routes[active_trip.route_id] = active_trip.route
@@ -314,6 +299,21 @@ class RouteTripViewSet(mixins.RetrieveModelMixin, mixins.ListModelMixin, viewset
             item = requests.first()
         return Response({"status": item.status if item else None, "resolution": item.resolution if item else ""})
 
+    @action(detail=True, methods=["post"], url_path="arrival")
+    @transaction.atomic
+    def arrival(self, request, pk=None):
+        from apps.operations.services.trips import register_arrival
+        trip = self.get_object()
+        field = serializers.IntegerField(min_value=0, max_value=2147483647, allow_null=True)
+        try:
+            reading = field.run_validation(request.data.get("odometer_km"))
+            trip = register_arrival(trip=trip, user=request.user, reading=reading, request=request)
+        except DjangoValidationError as exc:
+            return Response({"detail": exc.messages}, status=400)
+        except serializers.ValidationError as exc:
+            return Response({"odometer_km": exc.detail}, status=400)
+        return Response(self.get_serializer(trip).data)
+
     @action(detail=True, methods=["post"])
     @transaction.atomic
     def close(self, request, pk=None):
@@ -358,10 +358,21 @@ class MilkReceiptViewSet(viewsets.ModelViewSet):
     def create(self, request, *args, **kwargs):
         external_id = request.data.get("external_id")
         if external_id:
+            external_id = serializers.UUIDField().run_validation(external_id)
             existing = MilkReceipt.objects.filter(external_id=external_id).first()
             if existing:
                 if existing.collected_by_id != request.user.pk:
                     return Response({"detail": "El identificador de sincronización ya está en uso."}, status=status.HTTP_409_CONFLICT)
+                from decimal import Decimal, InvalidOperation
+                try:
+                    changed = (str(request.data.get("producer")) != str(existing.producer_id)
+                        or str(request.data.get("vehicle")) != str(existing.vehicle_id)
+                        or (request.data.get("product") and str(request.data["product"]) != str(existing.product_id))
+                        or Decimal(str(request.data.get("liters"))) != existing.liters)
+                except InvalidOperation:
+                    changed = True
+                if changed:
+                    return Response({"detail": "El identificador corresponde a un recibido con datos diferentes."}, status=409)
                 return Response(self.get_serializer(existing).data, status=status.HTTP_200_OK)
         return super().create(request, *args, **kwargs)
 

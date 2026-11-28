@@ -77,8 +77,8 @@ class PlanningWorkflowTests(TestCase):
         self.assertContains(response, f'value="{self.day.isoformat()}"')
         self.assertContains(response, "Agregar otra asignación")
         choice = next(row for row in response.context["catalog"]["drivers"] if row["id"] == str(self.drivers[0].pk))
-        self.assertEqual(choice["routes"], [str(self.routes[0].pk)])
-        self.assertEqual(choice["producers"], [str(self.producers[0].pk)])
+        self.assertNotIn("routes", choice)
+        self.assertNotIn("producers", choice)
         self.assertNotIn("email", choice)
 
     def test_whey_plan_requires_a_whey_supplier_even_among_other_producers(self):
@@ -88,89 +88,36 @@ class PlanningWorkflowTests(TestCase):
         self.assertFalse(RouteSchedule.objects.exists())
         self.assertEqual(self.post_plan(self.row(0)).status_code, 302)
 
-    def test_complete_the_only_profile_route_when_confirmed_and_batch_is_valid(self):
+    def test_vehicle_without_master_route_is_available_and_assignment_does_not_modify_it(self):
         plate = self.vehicles[0]
-        Vehicle.objects.filter(pk=plate.pk).update(route=None)
+        Vehicle.objects.filter(pk=plate.pk).update(route=None, driver=None)
         view = self.client.get(reverse("operations:schedule_create"))
-        entry = next(row for row in view.context["catalog"]["vehicles"] if row["id"] == str(plate.pk))
-        self.assertTrue(entry["needs_route"])
-        self.assertEqual(entry["route"], str(self.routes[0].pk))
-
-        self.assertContains(self.post_plan(self.row()), "Vincule esta placa a la ruta")
-        confirm = self.row(complete_vehicle_route=True)
-        self.assertContains(self.post_plan(confirm, self.row(1, producers=confirm["producers"])), "Ya está reservado")
-        self.assertFalse(RouteSchedule.objects.exists())
+        self.assertIn(str(plate.pk), {item["id"] for item in view.context["catalog"]["vehicles"]})
+        self.assertEqual(self.post_plan(self.row()).status_code, 302)
         plate.refresh_from_db()
         self.assertIsNone(plate.route_id)
+        self.assertIsNone(plate.driver_id)
+        self.assertEqual(RouteSchedule.objects.get().vehicle_id, plate.pk)
 
-        self.assertEqual(self.post_plan(confirm).status_code, 302)
-        plate.refresh_from_db()
-        self.assertEqual(plate.route_id, self.routes[0].pk)
-        self.assertEqual(RouteSchedule.objects.get().driver, self.drivers[0])
-        self.assertTrue(AuditEvent.objects.filter(entity_type="operations.Vehicle", entity_id=str(plate.pk),
-                                                  action=AuditEvent.Action.UPDATE).exists())
-
-    def test_ambiguous_profile_routes_are_not_used_even_when_confirmed(self):
-        plate = self.vehicles[0]
-        Vehicle.objects.filter(pk=plate.pk).update(route=None)
-        self.drivers[0].driver_profile.routes.add(self.routes[1])
-        view = self.client.get(reverse("operations:schedule_create"))
-        entry = next(row for row in view.context["catalog"]["drivers"] if row["id"] == str(self.drivers[0].pk))
-        self.assertEqual(entry["plates_without_route"], [plate.plate])
-        self.assertNotIn(str(plate.pk), {row["id"] for row in view.context["catalog"]["vehicles"]})
-        self.assertContains(self.post_plan(self.row(complete_vehicle_route=True)), "No se puede completar el vínculo")
-        self.assertFalse(RouteSchedule.objects.exists())
-
-    def test_planning_editor_without_fleet_access_cannot_complete_vehicle_route(self):
-        plate = self.vehicles[0]
-        Vehicle.objects.filter(pk=plate.pk).update(route=None)
+    def test_programming_editor_needs_no_fleet_write_to_plan_vehicle(self):
         ModuleRule.objects.create(user=self.supervisor, module="vehicles", level="VIEW")
-        editor = self.client.get(reverse("operations:schedule_create"))
-        self.assertNotIn(str(plate.pk), {row["id"] for row in editor.context["catalog"]["vehicles"]})
-        denied = self.post_plan(self.row(complete_vehicle_route=True))
-        self.assertContains(denied, "permiso de edición en Vehículos")
-        self.assertFalse(RouteSchedule.objects.exists())
+        plate = self.vehicles[0]
+        Vehicle.objects.filter(pk=plate.pk).update(route=None)
+        self.assertEqual(self.post_plan(self.row()).status_code, 302)
         plate.refresh_from_db()
         self.assertIsNone(plate.route_id)
 
-    def test_temporary_assignment_records_the_base_in_detail_and_excel(self):
-        plate = self.vehicles[1]
-        row = self.row(vehicle=str(plate.pk), route=str(self.routes[2].pk))
-        self.assertContains(self.post_plan(row), "Vincule esta placa a la ruta")
-        self.assertContains(self.post_plan({**row, "override_reason": "falla"}), "mínimo 8 caracteres")
-        reason = "La placa habitual entró a taller."
-        row["override_reason"] = reason
-        self.assertEqual(self.post_plan(row).status_code, 302)
-        schedule = RouteSchedule.objects.get()
-        self.assertEqual(schedule.default_assignment, {"routes": ["RUTA 0"], "plates": ["PLN100"]})
-        self.assertEqual(schedule.override_reason, reason)
-        self.assertEqual(schedule.dispatch_warning, "")
-        plate.refresh_from_db()
-        self.assertEqual((plate.driver_id, plate.route_id), (self.drivers[1].pk, self.routes[1].pk))
-        self.assertContains(self.post_plan(self.row(1)), "Ya está reservado")
-
-        self.drivers[0].driver_profile.routes.add(self.routes[2])
-        edited = self.client.post(reverse("operations:schedule_update", args=[schedule.pk]), {
-            **row, "scheduled_date": self.day.isoformat(), "status": "PLANNED",
-            "change_reason": "Actualizo una nota del despacho", "notes": "Salida por portería.",
-        })
-        self.assertEqual(edited.status_code, 302, getattr(edited, "context", None))
-        schedule.refresh_from_db()
-        self.assertEqual(schedule.default_assignment, {"routes": ["RUTA 0"], "plates": ["PLN100"]})
-        response = self.client.get(reverse("operations:schedule_detail", args=[schedule.pk]))
-        self.assertContains(response, schedule.assignment_observation)
-        self.assertEqual(schedule.history.first().snapshot["assignment_observation"], schedule.assignment_observation)
-        excel = self.client.get(reverse("operations:schedule_excel"), {"date": self.day})
-        sheet = load_workbook(BytesIO(excel.content))["Programación"]
-        self.assertIn(f"Ruta programada: RUTA 2. Placa programada: PLN101. Motivo: {reason}", sheet["K5"].value)
-        self.assertEqual(sheet["J5"].value, "Programada")
+    def test_multiroute_plan_rejects_a_producer_from_an_unselected_route(self):
+        result = self.post_plan(self.row(routes=[str(r.pk) for r in self.routes[1:]]))
+        self.assertContains(result, "los productores deben pertenecer")
+        self.assertFalse(RouteSchedule.objects.exists())
 
     def test_batch_email_contains_whole_date_and_exports_typed_tables(self):
         self.assertEqual(self.post_plan(self.row(2, collection_type="WHEY")).status_code, 302)
         self.assertEqual(self.post_plan(self.row(0), day=self.day - timedelta(days=1)).status_code, 302)
         with self.captureOnCommitCallbacks(execute=True):
             response = self.post_plan(
-                self.row(0, notes="=1+1", producers=[str(self.producers[0].pk), str(self.producers[2].pk)]),
+                self.row(0, routes=[str(self.routes[0].pk), str(self.routes[2].pk)], notes="=1+1", producers=[str(self.producers[0].pk), str(self.producers[2].pk)]),
                 self.row(1, collection_type="WHEY", shift="NIGHT"), send=True,
             )
         self.assertRedirects(response, f'{reverse("operations:schedule_list")}?date={self.day}')
@@ -189,7 +136,7 @@ class PlanningWorkflowTests(TestCase):
         self.assertEqual(sheet["H5"].value, 2)
         self.assertEqual(sheet["K5"].value, "=1+1")
         self.assertEqual(sheet["K5"].data_type, "s")
-        self.assertEqual({sheet[f"C{r}"].value for r in range(5, 8)}, {"Día", "Noche"})
+        self.assertEqual({sheet[f"C{r}"].value for r in range(5, 8)}, {"Turno AM", "Turno PM"})
         self.assertEqual([detail[f"H{r}"].value for r in (5, 6)], ["Productor 0", "Productor 2"])
         item = Notification.objects.get()
         self.assertEqual(bytes(item.attachment_content), attachment.content)
@@ -225,7 +172,7 @@ class PlanningWorkflowTests(TestCase):
         self.assertEqual(
             self.post_plan(
                 self.row(0),
-                self.row(1, collection_type="WHEY", producers=[str(self.producers[0].pk)]),
+                self.row(1, route=str(self.routes[0].pk), collection_type="WHEY", producers=[str(self.producers[0].pk)]),
             ).status_code, 302,
         )
         route = RouteSchedule.objects.get(collection_type="WHEY")
@@ -306,7 +253,7 @@ class PlanningWorkflowTests(TestCase):
             "change_reason": "Ajuste de asignación por operación",
         }
         invalid = self.client.post(url, {**data, "vehicle": str(self.vehicles[1].pk)})
-        self.assertContains(invalid, "Vincule esta placa a la ruta seleccionada")
+        self.assertContains(invalid, "Ya está reservado")
         first.refresh_from_db()
         self.assertEqual(first.vehicle, self.vehicles[0])
         self.assertEqual(first.history.count(), 1)
@@ -334,8 +281,8 @@ class PlanningWorkflowTests(TestCase):
         self.assertEqual(self.client.post(url, post).status_code, 302)
         version = item.history.first()
         self.assertEqual(version.reason, post["change_reason"])
-        self.assertIn({"label": "Turno", "before": "Día", "after": "Noche"}, version.snapshot["changes"])
-        self.assertContains(self.client.get(reverse("operations:schedule_detail", args=[item.pk])), "Día → Noche")
+        self.assertIn({"label": "Turno", "before": "Turno AM", "after": "Turno PM"}, version.snapshot["changes"])
+        self.assertContains(self.client.get(reverse("operations:schedule_detail", args=[item.pk])), "Turno AM → Turno PM")
         self.assertEqual(self.client.post(url, post).status_code, 302)
         self.assertEqual(item.history.count(), 2)
 

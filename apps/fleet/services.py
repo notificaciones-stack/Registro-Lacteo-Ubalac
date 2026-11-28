@@ -80,11 +80,16 @@ def save_record(model, data, user, request=None):
         now = timezone.now()
         if data['fueled_at'] > now or data['fueled_at'] < trip.started_at or (trip.ended_at and data['fueled_at'] > trip.ended_at):
             raise ValidationError('El tanqueo debe pertenecer al intervalo del recorrido y no estar en el futuro.')
-        previous = FuelEntry.objects.filter(trip__vehicle=trip.vehicle, fueled_at__lte=data['fueled_at']).defer('fuel_photo', 'invoice_photo').order_by('-fueled_at').first()
-        following = FuelEntry.objects.filter(trip__vehicle=trip.vehicle, fueled_at__gt=data['fueled_at']).defer('fuel_photo', 'invoice_photo').order_by('fueled_at').first()
-        if (previous and previous.odometer_km > data['odometer_km']) or (following and following.odometer_km < data['odometer_km']):
+        if not trip.uses_odometer:
+            data["odometer_km"] = None
+        if trip.uses_odometer and data.get("odometer_km") is None:
+            raise ValidationError("La placa requiere el kilometraje del tanqueo.")
+        reading = data.get("odometer_km")
+        previous = FuelEntry.objects.filter(trip__vehicle=trip.vehicle, odometer_km__isnull=False, fueled_at__lte=data['fueled_at']).defer('fuel_photo', 'invoice_photo').order_by('-fueled_at').first()
+        following = FuelEntry.objects.filter(trip__vehicle=trip.vehicle, odometer_km__isnull=False, fueled_at__gt=data['fueled_at']).defer('fuel_photo', 'invoice_photo').order_by('fueled_at').first()
+        if reading is not None and ((previous and previous.odometer_km > reading) or (following and following.odometer_km < reading)):
             raise ValidationError('El kilometraje no concuerda con los tanqueos del vehículo.')
-        if trip.inspection_id and data['odometer_km'] < trip.inspection.odometer_km:
+        if reading is not None and trip.inspection_id and trip.inspection.odometer_km is not None and reading < trip.inspection.odometer_km:
             raise ValidationError('El kilometraje es menor al registrado en la inspección inicial.')
         data['fuel_photo'] = normalize_photo(data['fuel_photo'])
         data['invoice_photo'] = normalize_photo(data['invoice_photo'])
@@ -99,9 +104,9 @@ def save_record(model, data, user, request=None):
 
 def efficiency(entry):
     """Full-to-full interval; include intermediate partial fills, regardless of report filters."""
-    if not entry.full_tank:
+    if not entry.full_tank or entry.odometer_km is None:
         return None
-    previous = FuelEntry.objects.filter(trip__vehicle=entry.trip.vehicle, full_tank=True, fueled_at__lt=entry.fueled_at).defer('fuel_photo', 'invoice_photo').order_by('-fueled_at').first()
+    previous = FuelEntry.objects.filter(trip__vehicle=entry.trip.vehicle, full_tank=True, odometer_km__isnull=False, fueled_at__lt=entry.fueled_at).defer('fuel_photo', 'invoice_photo').order_by('-fueled_at').first()
     if not previous or entry.odometer_km <= previous.odometer_km:
         return None
     fills = FuelEntry.objects.filter(trip__vehicle=entry.trip.vehicle, fueled_at__gt=previous.fueled_at, fueled_at__lte=entry.fueled_at)
@@ -126,7 +131,7 @@ def request_reopen(*, trip, user, reason, request=None):
     item, created = ReopenRequest.objects.get_or_create(trip=trip, closed_at=trip.ended_at, defaults={'reason': reason})
     if created:
         record_event(actor=user, action=AuditEvent.Action.CREATE, instance=item, request=request)
-        enqueue_notification(key=f'reopen:{item.pk}', subject='UBALAC · Solicitud de reapertura', body=f'Conductor: {trip.driver}\nRuta: {trip.route}\nMotivo: {reason}\nRevisar en Solicitudes de reapertura de la plataforma.')
+        enqueue_notification(key=f'reopen:{item.pk}', subject='UBALAC · Solicitud de reapertura', body=f'Conductor: {trip.driver}\nTurno: {trip.schedule.get_shift_display() if trip.schedule_id else "Sin turno"}\nRuta: {trip.route}\nRevisar solicitud {item.pk} en la plataforma.')
     return item
 
 

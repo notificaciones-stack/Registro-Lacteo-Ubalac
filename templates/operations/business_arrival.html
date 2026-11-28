@@ -1,0 +1,2 @@
+{% extends "base.html" %}
+{% block content %}<section class="panel"><h1>Registrar llegada</h1><p>{{ trip }}</p><form method="post">{% csrf_token %}{{ form.as_p }}<button class="button button-primary">Confirmar llegada</button></form></section>{% endblock %}

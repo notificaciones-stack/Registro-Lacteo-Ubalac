@@ -101,7 +101,7 @@ class FleetReport(RoleRequiredMixin, TemplateView):
     model = FuelEntry
     def records(self):
         self.filter = ReportFilter(self.request.GET, user=self.request.user)
-        qs = self.model.objects.filter(trip__in=visible_trips(self.request.user)).select_related('trip__vehicle', 'trip__route', 'trip__driver')
+        qs = self.model.objects.filter(trip__in=visible_trips(self.request.user)).select_related('trip__vehicle', 'trip__route', 'trip__driver', 'trip__schedule')
         if self.model is FuelEntry:
             qs = qs.defer('fuel_photo', 'invoice_photo')
         if not self.filter.is_valid():
@@ -187,7 +187,10 @@ class ReopenRequests(RoleRequiredMixin, TemplateView):
     def get_context_data(self, **kwargs):
         from .models import ReopenRequest
         context = super().get_context_data(**kwargs)
-        qs = ReopenRequest.objects.select_related('trip__driver', 'trip__route', 'trip__vehicle', 'reviewed_by')
+        qs = ReopenRequest.objects.select_related('trip__driver', 'trip__route', 'trip__vehicle', 'trip__schedule', 'reviewed_by')
+        shift = self.request.GET.get('shift')
+        if shift in {'DAY', 'NIGHT'}:
+            qs = qs.filter(trip__schedule__shift=shift)
         status = self.request.GET.get('status', 'PENDING')
         if status in {'PENDING', 'APPROVED', 'REJECTED'}:
             qs = qs.filter(status=status)

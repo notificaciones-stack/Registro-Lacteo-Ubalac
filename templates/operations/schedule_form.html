@@ -1,21 +1,17 @@
 {% extends "base.html" %}
 {% load static %}
 {% block title %}Programación · UBALAC{% endblock %}
-{% block extra_head %}<script src="{% static 'js/schedule-edit.js' %}" defer></script>{% endblock %}
+{% block extra_head %}<script src="{% static 'js/schedule-edit-routes.js' %}" defer></script>{% endblock %}
 {% block content %}
 <div class="page-header"><div><span class="eyebrow">PROGRAMACIÓN OPERATIVA</span><h1>Modificar programación</h1><p>Los cambios conservan una versión histórica con usuario, fecha y motivo.</p></div></div>
 <section class="panel panel-narrow">
   <form id="schedule-edit" method="post" novalidate>
     {% csrf_token %}{{ form.non_field_errors }}
-    <p class="help-text" role="status" data-plate-hint>Puede seleccionar una placa para completar su ruta y conductor.</p>
-    <label class="field"><input type="checkbox" name="override_mode" data-edit-override{% if form.override_reason.value or request.POST.override_mode %} checked{% endif %}> Cambiar ruta o placa solo para este turno</label>
-    <p class="help-text" role="status" data-edit-comparison hidden></p>
     {% for field in form %}
       <div class="field"{% if field.name == "override_reason" %} data-edit-reason-field{% endif %}><label for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %} *{% endif %}</label>{{ field }}{% if field.help_text %}<div class="help-text">{{ field.help_text }}</div>{% endif %}{{ field.errors }}</div>
     {% endfor %}
     <div class="actions"><a class="button button-secondary" href="{% url 'operations:schedule_list' %}">Cancelar</a><button class="button button-primary" type="submit">Guardar programación</button></div>
   </form>
 </section>
-{{ linked_plates|json_script:"edit-linked-plates" }}
-{{ driver_baselines|json_script:"edit-driver-baselines" }}
+{{ edit_producers|json_script:"edit-producers" }}
 {% endblock %}

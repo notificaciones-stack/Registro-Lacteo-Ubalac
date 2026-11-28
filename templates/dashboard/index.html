@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load currency %}
 {% block title %}Resumen operativo · UBALAC{% endblock %}
 {% block content %}
 <div class="page-header">
@@ -66,4 +67,6 @@
     </div>
   </section>
 </div>
-{% endblock %}
+{% if adjustment_totals %}
+<section class="panel"><h2>Retenciones e impuestos aplicados este mes</h2><div class="table-wrap"><table><thead><tr><th>Concepto</th><th>Tipo</th><th>Tasa</th><th>Monto COP</th></tr></thead><tbody>{% for item in adjustment_totals %}<tr><td>{{ item.name }}</td><td>{% if item.kind == "WITHHOLDING" %}Descuento{% else %}Adición{% endif %}</td><td>{{ item.rate }} %</td><td>{{ item.amount|cop }}</td></tr>{% endfor %}</tbody></table></div></section>
+{% endif %}{% endblock %}

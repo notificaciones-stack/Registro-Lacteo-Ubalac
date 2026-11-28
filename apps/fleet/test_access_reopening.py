@@ -14,6 +14,12 @@ import uuid
 
 class SSTAndReopeningTests(TestCase):
     def setUp(self):
+        from datetime import datetime, time
+        from unittest.mock import patch
+        now = timezone.make_aware(datetime.combine(timezone.localdate(), time(13)))
+        clock = patch("django.utils.timezone.now", return_value=now)
+        clock.start()
+        self.addCleanup(clock.stop)
         self.sst = make_user(username='sst', role=User.Role.SST)
         self.driver = make_user(username='driver', role=User.Role.DRIVER)
         self.other = make_user(username='other', role=User.Role.DRIVER)
@@ -56,7 +62,7 @@ class SSTAndReopeningTests(TestCase):
         self.assertEqual(self.client.post(page, {'id': item.pk, 'decision': 'approve', 'reason': 'Revisión autorizada'}).status_code, 302)
         self.trip.refresh_from_db(); self.assertIsNone(self.trip.ended_at)
         self.assertEqual(api.get(url).data['status'], 'APPROVED')
-        self.trip.ended_at = timezone.now(); self.trip.save()
+        self.trip.ended_at = timezone.now() + timedelta(seconds=1); self.trip.save()
         self.assertIsNone(api.get(url).data['status'])
         self.assertEqual(api.post(url, {'reason': 'Nuevo cierre accidental'}).data['status'], 'PENDING')
         self.assertEqual(ReopenRequest.objects.count(), 2)

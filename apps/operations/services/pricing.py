@@ -21,6 +21,10 @@ def snapshot_terms(producer):
 
 
 def terms_at(producer, product, collected_at):
+    from .financial_close import current_price
+    override = current_price(producer.pk, product.pk, collected_at)
+    if override:
+        return override.price, override.adjustments
     terms = PurchaseTerms.objects.filter(producer=producer, product=product, effective_from__lte=collected_at).first()
     # Missing historical terms must never be silently repriced using today's price.
     return (terms.unit_price, terms.adjustments) if terms else (None, [])
@@ -28,13 +32,18 @@ def terms_at(producer, product, collected_at):
 
 def receipt_amounts(receipt, liters=None):
     liters = liters if liters is not None else getattr(receipt, "effective_liters", receipt.liters)
-    if receipt.unit_price is None:
-        return {"gross": Decimal("0"), "deductions": Decimal("0"), "taxes": Decimal("0"), "net": Decimal("0"), "lines": [], "priced": False}
-    gross = money(liters * receipt.unit_price)
-    lines = [{**p, "amount": money(gross * Decimal(p["rate"]) / 100)} for p in receipt.adjustments]
+    from .financial_close import current_price
+    override = current_price(receipt.producer_id, receipt.product_id, receipt.collected_at)
+    unit_price = override.price if override else receipt.unit_price
+    terms_id = str(override.pk) if override else ""
+    if unit_price is None:
+        return {"gross": Decimal("0"), "deductions": Decimal("0"), "taxes": Decimal("0"), "net": Decimal("0"), "lines": [], "priced": False, "unit_price": None, "period_price_id": ""}
+    gross = money(liters * unit_price)
+    adjustments = override.adjustments if override else receipt.adjustments
+    lines = [{**p, "amount": money(gross * Decimal(p["rate"]) / 100)} for p in adjustments]
     deductions = sum((p["amount"] for p in lines if p["kind"] == "WITHHOLDING"), Decimal("0"))
     taxes = sum((p["amount"] for p in lines if p["kind"] == "TAX"), Decimal("0"))
-    return {"gross": gross, "deductions": deductions, "taxes": taxes, "net": gross - deductions + taxes, "lines": lines, "priced": True}
+    return {"gross": gross, "deductions": deductions, "taxes": taxes, "net": gross - deductions + taxes, "lines": lines, "priced": True, "unit_price": unit_price, "period_price_id": terms_id}
 
 
 def financial_summary(receipts):

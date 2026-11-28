@@ -105,7 +105,7 @@ class RouteForm(StyledModelForm):
 class ProductForm(StyledModelForm):
     class Meta:
         model = CollectionProduct
-        fields = ["code", "name", "active"]
+        fields = ["code", "name", "family", "active"]
         labels = {"code": "Código único", "name": "Nombre del producto", "active": "Activo"}
 
 
@@ -151,7 +151,7 @@ class VehicleForm(StyledModelForm):
 
     class Meta:
         model = Vehicle
-        fields = ["plate", "route", "name", "driver", "driver_name", "driver_document", "driver_phone", "capacity_liters", "notes"]
+        fields = ["plate", "tracks_odometer", "route", "name", "driver", "driver_name", "driver_document", "driver_phone", "capacity_liters", "notes"]
         labels = {
             "plate": "Placa",
             "name": "Nombre o referencia",
@@ -177,7 +177,7 @@ class RouteScheduleForm(StyledModelForm):
 
     class Meta:
         model = RouteSchedule
-        fields = ["scheduled_date", "shift", "collection_type", "driver", "route", "vehicle", "override_reason", "producers", "status", "notes"]
+        fields = ["scheduled_date", "shift", "collection_type", "driver", "route", "routes", "vehicle", "producers", "status", "notes"]
         labels = {
             "scheduled_date": "Fecha programada", "shift": "Turno", "collection_type": "Tipo de recolección",
             "driver": "Conductor", "route": "Ruta", "vehicle": "Placa / vehículo",
@@ -185,6 +185,7 @@ class RouteScheduleForm(StyledModelForm):
         }
         widgets = {
             "scheduled_date": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
+            "routes": forms.CheckboxSelectMultiple(),
             "producers": forms.CheckboxSelectMultiple(),
             "override_reason": forms.Textarea(attrs={"rows": 2}),
             "notes": forms.Textarea(attrs={"rows": 3}),
@@ -205,7 +206,11 @@ class RouteScheduleForm(StyledModelForm):
         if existing:
             selectable |= models.Q(pk__in=self.instance.producers.values("pk"))
         self.fields["producers"].queryset = Producer.objects.filter(selectable).order_by("name")
-        self.fields["override_reason"].help_text = "Obligatorio al usar otra ruta o placa. Indique por qué cambió; el cambio no modifica la ficha base."
+        self.fields["routes"].queryset = Route.objects.filter(active=True)
+        self.fields["route"].required = False
+        self.fields["route"].widget = forms.HiddenInput()
+        if not self.is_bound and existing and not self.instance.routes.exists():
+            self.initial["routes"] = [self.instance.route_id]
         if not self.is_bound and not existing:
             self.initial["scheduled_date"] = timezone.localdate()
 
@@ -214,20 +219,20 @@ class RouteScheduleForm(StyledModelForm):
         if not self.instance._state.adding and not (values.get("change_reason") or "").strip():
             self.add_error("change_reason", "Indique el motivo de la modificación para conservar el historial.")
         if values.get("status") == RouteSchedule.Status.CANCELLED:
-            values["override_reason"] = self.instance.override_reason
+            values["route"] = self.instance.route
         else:
             if values.get("driver") and not values["driver"].is_active:
                 self.add_error("driver", "Seleccione un conductor activo.")
-            if all(values.get(field) for field in ("driver", "route", "vehicle")):
-                from .services.dispatch import driver_default_assignments, needs_schedule_override
-                driver, route, vehicle = (values[field] for field in ("driver", "route", "vehicle"))
-                unchanged = (driver.pk, route.pk, vehicle.pk) == (self.instance.driver_id, self.instance.route_id, self.instance.vehicle_id)
-                reason = values.get("override_reason", "")
-                if not needs_schedule_override(driver, route, vehicle) and not (unchanged and self.instance.override_reason):
-                    values["override_reason"] = ""
-                    self.instance.default_assignment = {}
-                elif reason and not (unchanged and self.instance.override_reason and self.instance.default_assignment):
-                    self.instance.default_assignment = driver_default_assignments([driver.pk])[driver.pk]
+            routes = list(values.get("routes") or ([values["route"]] if values.get("route") else []))
+            if not routes:
+                self.add_error("routes", "Seleccione al menos una ruta.")
+            else:
+                values["route"] = routes[0]
+                route_ids = {route.pk for route in routes}
+                if any((p.assigned_route_id and p.assigned_route_id not in route_ids) or (not p.assigned_route_id and len(routes) > 1) for p in values.get("producers", [])):
+                    self.add_error("producers", "Seleccione productores que pertenezcan a las rutas.")
+            if values.get("route"):
+                self.instance.producer_routes = {str(p.pk): str(p.assigned_route_id or values["route"].pk) for p in values.get("producers", [])}
             if values.get("collection_type") and "producers" in values:
                 from .services.dispatch import incompatible_producers, producer_problem
                 incompatible = incompatible_producers(values["producers"], values["collection_type"])
@@ -320,12 +325,9 @@ class DriverConfigurationForm(StyledModelForm):
     last_name = forms.CharField(label="Apellidos", max_length=150, required=False)
     username = forms.CharField(label="Usuario de acceso", max_length=150)
     email = forms.EmailField(label="Correo", required=False)
-    vehicles = forms.ModelMultipleChoiceField(label="Placas asignadas", queryset=Vehicle.objects.none(), required=False, widget=forms.CheckboxSelectMultiple(attrs={"class": "assignment-checkboxes"}), help_text="Seleccione las placas y confirme la ruta de cada una en el bloque Rutas por placa.")
-    plate_routes = forms.JSONField(label="Rutas por placa", required=False, widget=forms.HiddenInput(attrs={"data-driver-plate-routes": ""}))
-
     class Meta:
         model = DriverProfile
-        fields = ["first_name", "last_name", "username", "email", "document_number", "phone", "device_id", "routes", "vehicles", "plate_routes", "producers", "products"]
+        fields = ["first_name", "last_name", "username", "email", "document_number", "phone", "device_id", "producers", "products"]
         labels = {"document_number": "Documento", "phone": "Teléfono", "device_id": "ID del equipo móvil", "routes": "Rutas base del conductor", "producers": "Productores asignados (vacío = disponibles por ruta y conductor)"}
         widgets = {"products": forms.CheckboxSelectMultiple(attrs={"class": "assignment-checkboxes"}), "routes": forms.CheckboxSelectMultiple(attrs={"class": "assignment-checkboxes"}), "producers": forms.CheckboxSelectMultiple(attrs={"class": "assignment-checkboxes"})}
 
@@ -334,71 +336,14 @@ class DriverConfigurationForm(StyledModelForm):
         user = self.instance.user
         self.fields["products"].label = "Productos que recoge (vacío = todos los activos)"
         self.fields["products"].queryset = CollectionProduct.objects.filter(active=True)
-        self.fields["routes"].queryset = Route.objects.filter(active=True)
-        self.fields["routes"].help_text = "Las rutas de las placas elegidas se incluyen en la ficha. Puede marcar otras rutas base."
         self.fields["producers"].queryset = Producer.objects.filter(active=True)
-        self.fields["vehicles"].queryset = Vehicle.objects.filter(active=True).filter(
-            models.Q(driver__isnull=True) | models.Q(driver=user)
-        )
         self.initial.update(first_name=user.first_name, last_name=user.last_name, username=user.username, email=user.email)
-        self.initial["vehicles"] = list(Vehicle.objects.filter(driver=user).values_list("pk", flat=True))
-        if not self.instance.pk:
-            self.initial["routes"] = list(assigned_routes(user).values_list("pk", flat=True))
-
-    @cached_property
-    def plate_catalog(self):
-        routes = {str(pk): name for pk, name in self.fields["routes"].queryset.values_list("pk", "name")}
-        plates = {
-            str(pk): {"plate": plate, "route": str(route) if str(route) in routes else ""}
-            for pk, plate, route in self.fields["vehicles"].queryset.values_list("pk", "plate", "route_id")
-        }
-        return {"routes": routes, "plates": plates}
 
     def clean_username(self):
         username = self.cleaned_data["username"].strip()
         if User.objects.filter(username__iexact=username).exclude(pk=self.instance.user_id).exists():
             raise forms.ValidationError("Ya existe un usuario con este nombre.")
         return username
-
-    def clean(self):
-        values = super().clean()
-        if any(key not in values for key in ("routes", "vehicles", "plate_routes")):
-            return values
-        routes = {str(route.pk): route.pk for route in self.fields["routes"].queryset}
-        selected_routes = {route.pk for route in values["routes"]}
-        selected = {str(vehicle.pk): vehicle for vehicle in values["vehicles"]}
-        posted = values["plate_routes"]
-        if posted is None:
-            posted = {}
-        if not isinstance(posted, dict) or set(posted) - selected.keys() or any(
-            not isinstance(value, str) or value not in routes for value in posted.values()
-        ):
-            self.add_error("plate_routes", "Seleccione rutas activas para las placas marcadas.")
-            return values
-        assigned = {}
-        for key, vehicle in selected.items():
-            route_id = routes.get(posted.get(key)) or routes.get(str(vehicle.route_id))
-            if not route_id and len(selected_routes) == 1:
-                route_id = next(iter(selected_routes))
-            if not route_id:
-                self.add_error("plate_routes", f"Elija una ruta activa para la placa {vehicle.plate}.")
-            else:
-                assigned[vehicle.pk] = route_id
-        if self.errors:
-            return values
-        values["vehicle_route_ids"] = assigned
-        values["base_route_ids"] = selected_routes | set(assigned.values())
-        previous_routes = self.instance.routes if self.instance.pk else assigned_routes(self.instance.user)
-        removed_routes = set(previous_routes.values_list("pk", flat=True)) - values["base_route_ids"]
-        removed_vehicles = set(Vehicle.objects.filter(driver=self.instance.user).values_list("pk", flat=True)) - set(assigned)
-        changed_vehicles = {vehicle.pk for vehicle in selected.values() if vehicle.route_id != assigned[vehicle.pk]}
-        if RouteTrip.objects.filter(ended_at__isnull=True).filter(
-            models.Q(driver=self.instance.user, route_id__in=removed_routes)
-            | models.Q(vehicle_id__in=removed_vehicles | changed_vehicles)
-        ).exists():
-            raise forms.ValidationError("Cierre el recorrido abierto antes de cambiar o quitar su ruta o placa.")
-        return values
-
 
 class DriverCreateForm(DriverConfigurationForm):
     password1 = forms.CharField(label="Contraseña inicial", min_length=4, widget=forms.PasswordInput(attrs={"autocomplete": "new-password", "class": "form-control"}))

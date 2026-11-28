@@ -57,7 +57,7 @@ class DriverConfigurationTests(TestCase):
         self.unlock()
         url = reverse("operations:driver_configure", kwargs={"pk": self.driver.pk})
         form = self.client.get(url)
-        self.assertContains(form, "Rutas base del conductor")
+        self.assertContains(form, "se asignan exclusivamente en Programaciones")
         updated = self.client.post(url, {
             "first_name": "Elena", "last_name": "Rojas", "username": "driver-config", "email": "elena@example.com",
             "document_number": "123456", "phone": "3000000000", "device_id": "equipo-prueba-001",
@@ -66,7 +66,7 @@ class DriverConfigurationTests(TestCase):
         self.assertEqual(updated.status_code, 302, updated.context["form"].errors if updated.status_code == 200 else "")
         profile = DriverProfile.objects.get(user=self.driver)
         self.assertEqual(profile.device_id, "equipo-prueba-001")
-        self.assertEqual(list(profile.routes.all()), [self.route])
+        self.assertFalse(profile.routes.exists())
         self.assertEqual(list(profile.producers.all()), [self.producer])
         self.driver.refresh_from_db()
         self.assertEqual(self.driver.first_name, "Elena")
@@ -94,32 +94,22 @@ class DriverConfigurationTests(TestCase):
         self.assertEqual(self.client.get(reverse("operations:driver_list")).status_code, 403)
         self.assertContains(self.client.get(reverse("operations:driver_self")), "Elena Rojas")
 
-    def test_fleet_routes_can_be_configured_from_driver_profile(self):
-        import json
-
+    def test_driver_profile_never_changes_vehicle_or_historical_routes(self):
         DriverModuleSecurity.objects.create(password_hash=make_password("Clave adicional segura 2026!"))
         self.client.force_login(self.admin)
         self.unlock()
         pending = Vehicle.objects.create(plate="PEN123")
+        profile = DriverProfile.objects.create(user=self.driver)
+        profile.routes.add(self.route)
         url = reverse("operations:driver_configure", kwargs={"pk": self.driver.pk})
         page = self.client.get(url)
-        self.assertContains(page, "Rutas por placa")
-        base = {
-            "username": self.driver.username, "routes": [str(self.route.pk), str(self.other_route.pk)],
-            "vehicles": [str(self.vehicle.pk), str(pending.pk)], "producers": [],
-        }
-        self.assertContains(self.client.post(url, base), "Elija una ruta activa para la placa PEN123")
+        self.assertNotContains(page, "Rutas por placa")
+        response = self.client.post(url, {"username": self.driver.username, "routes": [self.other_route.pk], "vehicles": [pending.pk]})
+        self.assertEqual(response.status_code, 302)
         pending.refresh_from_db()
         self.assertIsNone(pending.driver_id)
-        response = self.client.post(url, {
-            **base, "routes": [str(self.route.pk)],
-            "plate_routes": json.dumps({str(pending.pk): str(self.other_route.pk)}),
-        })
-        self.assertEqual(response.status_code, 302, getattr(response, "context", None))
-        pending.refresh_from_db()
-        self.assertEqual((pending.driver_id, pending.route_id), (self.driver.pk, self.other_route.pk))
-        saved_profile = DriverProfile.objects.get(user=self.driver)
-        self.assertEqual(set(saved_profile.routes.values_list("pk", flat=True)), {self.route.pk, self.other_route.pk})
+        self.assertIsNone(pending.route_id)
+        self.assertEqual(list(profile.routes.all()), [self.route])
 
     def test_registered_device_required_for_token_and_api(self):
         DriverProfile.objects.create(user=self.driver, device_id="phone-001")
@@ -148,8 +138,7 @@ class DriverConfigurationTests(TestCase):
             "document_number": "", "phone": "", "device_id": "", "routes": [str(self.route.pk)],
             "vehicles": [str(other_vehicle.pk)], "producers": [],
         })
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Escoja una opción válida")
+        self.assertEqual(response.status_code, 302)
         other_vehicle.refresh_from_db()
         self.assertEqual(other_vehicle.driver_id, other_driver.pk)
 
@@ -176,10 +165,10 @@ class DriverConfigurationTests(TestCase):
         user = User.objects.get(username="lucia.driver")
         self.assertTrue(user.check_password(password))
         self.assertEqual(user.role, User.Role.DRIVER)
-        self.assertEqual(set(user.driver_profile.routes.values_list("name", flat=True)), {"RUTA BASE", "RUTA EXTERNA"})
+        self.assertFalse(user.driver_profile.routes.exists())
         self.assertEqual(list(user.driver_profile.producers.all()), [self.producer])
         available_vehicle.refresh_from_db()
-        self.assertEqual(available_vehicle.driver_id, user.pk)
+        self.assertIsNone(available_vehicle.driver_id)
         self.assertNotIn(password, str(user.password))
         self.assertNotIn(password, str(user.driver_profile.__dict__))
         self.assertContains(self.client.get(reverse("operations:driver_list")), "lucia.driver")
@@ -239,8 +228,9 @@ class DriverConfigurationTests(TestCase):
         profile.producers.add(self.producer)
         page = self.client.get(reverse("operations:driver_configure", kwargs={"pk": self.driver.pk}))
         form = page.context["form"]
-        for name in ("routes", "vehicles", "producers"):
-            self.assertIsInstance(form.fields[name].widget, forms.CheckboxSelectMultiple)
+        self.assertIsInstance(form.fields["producers"].widget, forms.CheckboxSelectMultiple)
+        self.assertNotIn("routes", form.fields)
+        self.assertNotIn("vehicles", form.fields)
         self.assertContains(page, 'data-confirm-driver')
         self.assertContains(page, 'Se realizarán estas modificaciones')
         self.assertContains(page, '/static/js/driver-confirm.js')

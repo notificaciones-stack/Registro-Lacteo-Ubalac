@@ -9,7 +9,7 @@
 <div class="page-header">
   <div class="module-title">{% include "includes/module_icon.html" with icon="trips" tone="blue" %}
     <div><span class="eyebrow">PROGRAMACIÓN OPERATIVA</span><h1>Planificar turnos</h1>
-      <p>Agregue una asignación por cada combinación de conductor, camión, ruta y productores.</p>
+      <p>Agregue una asignación por cada combinación de conductor, camión, rutas y productores.</p>
     </div>
   </div>
   <div class="page-actions"><a class="button button-secondary" href="{% url 'operations:schedule_list' %}">Ver programaciones</a></div>
@@ -32,8 +32,6 @@
     </div>
     <div>
       <h2>Disponibilidad por turno</h2>
-      <p class="help-text">Seleccione primero un conductor o una placa. Cada placa debe tener un conductor y una ruta activos. Una ruta admite varias placas; un conductor o una placa solo se pueden reservar una vez por turno.</p>
-      <p class="help-text">El selector indica si un conductor ya está reservado o si le falta una placa lista. {% if can_view_vehicles %}<a href="{% url 'operations:vehicle_list' %}" target="_blank" rel="noopener">Revisar el maestro de vehículos</a>.{% endif %}</p>
       <p class="planner-availability" data-availability role="status" aria-live="polite"></p>
       <button class="button button-secondary" type="button" data-retry hidden>Volver a consultar</button>
     </div>
@@ -67,54 +65,31 @@
     </div>
     <div class="planner-fields">
       <label class="field"><span>Turno</span><select data-field="shift" data-search-managed>
-        <option value="DAY">Día</option><option value="NIGHT">Noche</option>
+        <option value="DAY">Turno AM</option><option value="NIGHT">Turno PM</option>
       </select></label>
       <label class="field"><span>Producto</span><select data-field="collection_type" data-search-managed>
         <option value="MILK">Leche</option><option value="WHEY">Suero</option>
       </select></label>
       <div class="field" data-control="driver">
         <label data-label>Conductor</label>
-        <input type="search" data-search placeholder="Buscar conductor…" aria-label="Buscar conductor" autocomplete="off">
         <select data-field="driver" data-search-managed required></select>
         <small class="help-text" data-choice-count></small>
       </div>
-      <div class="field" data-control="route">
-        <label data-label>Ruta</label>
-        <input type="search" data-search placeholder="Buscar ruta…" aria-label="Buscar ruta" autocomplete="off">
-        <select data-field="route" data-search-managed required></select>
-        <small class="help-text" data-choice-count></small>
-      </div>
+      <fieldset><legend>Rutas del turno</legend><div class="planner-options" data-routes></div></fieldset>
       <div class="field" data-control="vehicle">
         <label data-label>Camión</label>
-        <input type="search" data-search placeholder="Buscar placa…" aria-label="Buscar placa" autocomplete="off">
         <select data-field="vehicle" data-search-managed required></select>
         <small class="help-text" data-choice-count></small>
       </div>
     </div>
-    <label class="planner-check"><input type="checkbox" data-temporary-assignment><span>Cambiar ruta o placa solo para este turno</span></label>
-    <div class="planner-warning" data-override-panel hidden>
-      <p data-override-comparison aria-live="polite"></p>
-      <label class="field" data-override-reason-field hidden><span>Motivo del cambio *</span>
-        <textarea data-override-reason rows="2" minlength="8" maxlength="500" placeholder="Ejemplo: la placa habitual está en mantenimiento."></textarea>
-      </label>
-    </div>
-    <label class="planner-check planner-warning" data-complete-route-option hidden>
-      <input type="checkbox" data-complete-route><span data-complete-route-label></span>
-    </label>
-    <label class="planner-check"><input type="checkbox" data-other><span>Ver también otros productores disponibles</span></label>
-    <p class="planner-warning" data-assignment-warning role="status" hidden></p>
-    <p class="planner-warning planner-conflict" data-conflict hidden></p>
-
     <fieldset class="planner-producers">
       <legend>Productores</legend>
       <div class="planner-picked" data-selected aria-label="Productores seleccionados"></div>
       <div class="planner-producer-tools">
         <input type="search" data-producer-search placeholder="Buscar productor, finca o vereda…" aria-label="Buscar productor, finca o vereda" autocomplete="off">
-        <button type="button" class="button button-secondary" data-add-related hidden>Agregar sugeridos</button>
       </div>
       <p class="help-text" data-producer-caption></p>
       <div class="planner-options" data-producer-options></div>
-      <button class="button button-secondary planner-more" type="button" data-show-more hidden>Ver más productores</button>
     </fieldset>
     <details class="planner-notes" data-notes-details>
       <summary>Observaciones</summary>

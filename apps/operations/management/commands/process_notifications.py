@@ -20,7 +20,10 @@ class Command(BaseCommand):
                 ProducerRequest.objects.filter(pk=item.pk).update(email_status="SENT", emailed_at=notification.sent_at)
         pending = Notification.objects.filter(sent_at__isnull=True, superseded_at__isnull=True)
         for item in pending.only("pk", "key", "recipients").order_by("created_at")[:100]:
-            if not item.recipients and not item.key.startswith(SCHEDULE_MAIL_PREFIX):
+            if item.key.startswith("producer-request:") and not item.recipients:
+                item.recipients = settings.ACCOUNTING_NOTIFICATION_EMAILS
+                item.save(update_fields=["recipients"])
+            if not item.recipients and not item.key.startswith((SCHEDULE_MAIL_PREFIX, "producer-request:")):
                 item.recipients = settings.OPERATIONS_NOTIFICATION_EMAILS or settings.ACCOUNTING_NOTIFICATION_EMAILS
                 item.save(update_fields=["recipients"])
             deliver_notification(item.pk)

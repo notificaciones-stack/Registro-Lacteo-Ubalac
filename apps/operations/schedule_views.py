@@ -71,7 +71,7 @@ class RouteScheduleListView(RoleRequiredMixin, ListView):
         self.query = params.get("q", "").strip()
         qs = (
             super().get_queryset().select_related("driver", "route", "vehicle__route", "execution")
-            .annotate(producer_count=Count("producers"))
+            .prefetch_related("routes").annotate(producer_count=Count("producers"))
             .order_by("-scheduled_date", "shift", "route__name", "vehicle__plate", "pk")
         )
         if not self.filters.is_valid():
@@ -80,6 +80,8 @@ class RouteScheduleListView(RoleRequiredMixin, ListView):
         for query_name, field in (("date", "scheduled_date"), ("shift", "shift"), ("collection_type", "collection_type")):
             if filters[query_name]:
                 qs = qs.filter(**{field: filters[query_name]})
+        if filters.get("producer"):
+            qs = qs.filter(producers=filters["producer"])
         if self.query:
             qs = qs.filter(
                 Q(driver__username__icontains=self.query) | Q(driver__first_name__icontains=self.query)
@@ -164,17 +166,8 @@ class RouteScheduleUpdateView(RoleRequiredMixin, UpdateView):
     def get_context_data(self, **kwargs):
         from .services.dispatch import driver_default_assignments
         context = super().get_context_data(**kwargs)
-        for field in ("driver", "route", "vehicle"):
-            context["form"].fields[field].widget.attrs["data-search-managed"] = ""
-        context["linked_plates"] = {
-            str(pk): {"driver": str(driver or ""), "route": str(route)}
-            for pk, driver, route in Vehicle.objects.filter(active=True, route__active=True).values_list("pk", "driver_id", "route_id")
-        }
-        context["driver_baselines"] = {
-            str(pk): value for pk, value in driver_default_assignments(User.objects.filter(
-                is_active=True, role__in=(User.Role.DRIVER, User.Role.COLLECTOR),
-            ).values_list("pk", flat=True)).items()
-        }
+        from .services.planning import planning_catalog
+        context["edit_producers"] = planning_catalog()["producers"]
         return context
 
     def form_valid(self, form):
@@ -188,7 +181,7 @@ class RouteScheduleUpdateView(RoleRequiredMixin, UpdateView):
                 return self.form_invalid(form)
             changes = schedule_changes(
                 schedule_snapshot(previous),
-                schedule_snapshot(form.instance, producers=form.cleaned_data["producers"]),
+                schedule_snapshot(form.instance, producers=form.cleaned_data["producers"], routes=form.cleaned_data.get("routes")),
             )
             if not changes:
                 messages.info(self.request, "No se detectaron cambios en la programación.")

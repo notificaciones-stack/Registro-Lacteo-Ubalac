@@ -1,7 +1,7 @@
 from django import forms
 from django.core.exceptions import ValidationError
 
-from .models import RouteSchedule
+from .models import Producer, RouteSchedule
 from .services.planning import MAX_ASSIGNMENTS, MAX_PRODUCERS
 
 
@@ -16,6 +16,7 @@ class ScheduleListFilters(ScheduleDayForm):
     shift = forms.ChoiceField(
         label="Turno", choices=[("", "Todos los turnos"), *RouteSchedule.Shift.choices], required=False,
     )
+    producer = forms.ModelChoiceField(label="Productor", queryset=Producer.objects.filter(active=True), required=False)
     collection_type = forms.ChoiceField(
         label="Producto", choices=[("", "Todos los productos"), *RouteSchedule.CollectionType.choices], required=False,
     )
@@ -30,7 +31,22 @@ class AssignmentForm(forms.Form):
     collection_type = forms.ChoiceField(label="Producto", choices=RouteSchedule.CollectionType.choices)
     driver = forms.UUIDField(label="Conductor")
     vehicle = forms.UUIDField(label="Camión")
-    route = forms.UUIDField(label="Ruta")
+    route = forms.UUIDField(label="Ruta principal", required=False)
+    routes = forms.JSONField(label="Rutas", required=False)
+    
+    def clean(self):
+        data = super().clean()
+        raw = data.get("routes") or ([data["route"]] if data.get("route") else [])
+        if not isinstance(raw, list) or not 1 <= len(raw) <= 50:
+            self.add_error("routes", "Seleccione entre 1 y 50 rutas.")
+            return data
+        try:
+            data["routes"] = list(dict.fromkeys(forms.UUIDField().clean(str(value)) for value in raw))
+            data["route"] = data["routes"][0]
+        except ValidationError as error:
+            self.add_error("routes", error)
+        return data
+
     complete_vehicle_route = forms.BooleanField(label="Vincular la ruta de la placa", required=False)
     override_reason = forms.CharField(label="Motivo del cambio para el turno", max_length=500, required=False)
     notes = forms.CharField(label="Observaciones", required=False, max_length=1500)

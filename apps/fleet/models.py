@@ -31,7 +31,7 @@ class FuelEntry(UUIDTimeStampedModel):
     fueled_at = models.DateTimeField('Fecha y hora del tanqueo', default=timezone.now)
     gallons = models.DecimalField('Galones (galón estadounidense)', max_digits=9, decimal_places=3, validators=[MinValueValidator(Decimal('0.001'))])
     total_price = models.DecimalField('Valor total (COP)', max_digits=14, decimal_places=2, validators=[MinValueValidator(Decimal('0.01'))])
-    odometer_km = models.PositiveIntegerField('Kilometraje del vehículo')
+    odometer_km = models.PositiveIntegerField('Kilometraje del vehículo', null=True, blank=True)
     full_tank = models.BooleanField('Tanque lleno', default=False)
     observations = models.TextField('Observaciones', blank=True, max_length=2000)
     fuel_photo = models.BinaryField()  # normalized JPEG; backed up together with database

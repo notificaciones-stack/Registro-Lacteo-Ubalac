@@ -1,12 +1,18 @@
 from django.urls import path
 
-from . import schedule_views, views
+from . import business_views as business, schedule_views, views
 from . import extended_views as extra
 
 
 app_name = "operations"
 
 urlpatterns = [
+    path("productores/solicitudes/", business.producer_requests, name="producer_requests"),
+    path("productores/solicitudes/<uuid:pk>/", business.producer_requests, name="producer_request_detail"),
+    path("precios/periodos/", business.finance_periods, name="finance_periods"),
+    path("precios/periodos/<uuid:pk>/", business.finance_periods, name="finance_period"),
+    path("vehiculos/inspecciones/excel/", business.inspections_excel, name="inspection_excel"),
+    path("recorridos/<uuid:pk>/llegada/", business.arrival, name="trip_arrival"),
     path("productos/", extra.ProductListView.as_view(), name="product_list"),
     path("productos/nuevo/", extra.ProductCreateView.as_view(), name="product_create"),
     path("productos/<uuid:pk>/editar/", extra.ProductUpdateView.as_view(), name="product_update"),

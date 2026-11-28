@@ -16,6 +16,12 @@ from .factories import make_producer, make_user, make_vehicle
 
 class WeighbridgeTests(TestCase):
     def setUp(self):
+        from datetime import datetime, time
+        from unittest.mock import patch
+        now = timezone.make_aware(datetime.combine(timezone.localdate(), time(13)))
+        clock = patch("django.utils.timezone.now", return_value=now)
+        clock.start()
+        self.addCleanup(clock.stop)
         self.admin = make_user(username="admin-scale", role=User.Role.ADMIN)
         self.lab = make_user(username="lab-scale", role=User.Role.LABORATORY)
         self.driver = make_user(username="driver-scale", role=User.Role.DRIVER)

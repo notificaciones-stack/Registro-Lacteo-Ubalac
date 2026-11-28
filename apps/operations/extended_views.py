@@ -85,7 +85,7 @@ class InspectionListView(RoleRequiredMixin, ListView):
     paginate_by = 30
 
     def get_queryset(self):
-        qs = VehicleInspection.objects.select_related("driver", "vehicle")
+        qs = VehicleInspection.objects.select_related("driver", "vehicle").prefetch_related("trips__schedule")
         if self.request.user.role in {User.Role.DRIVER, User.Role.COLLECTOR} and not self.request.user.is_superuser:
             qs = qs.filter(driver=self.request.user)
         for key, field in (("vehicle", "vehicle_id"), ("driver", "driver_id"), ("date_from", "inspected_on__gte"), ("date_to", "inspected_on__lte")):
@@ -151,7 +151,13 @@ class ProducerStatementView(RoleRequiredMixin, TemplateView):
         from .services.pricing import snapshot_terms
         snapshot_terms(producer)
         count = 0
+        from .models import PricePeriod
+        if PricePeriod.objects.select_for_update().filter(closed_at__isnull=False, start__lte=filters["end"], end__gte=filters["start"]).exists():
+            return HttpResponseBadRequest("El rango incluye un cierre histórico; no se permite revalorar.")
+        from .services.financial_close import current_price
         for receipt in qs.select_for_update().filter(status="CONFIRMED", unit_price__isnull=True):
+            if current_price(receipt.producer_id, receipt.product_id, receipt.collected_at):
+                continue
             terms = PurchaseTerms.objects.filter(producer=producer, product=receipt.product).first()
             if not terms or terms.unit_price is None:
                 continue

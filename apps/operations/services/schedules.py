@@ -9,9 +9,11 @@ from django.utils import timezone
 from ..models import RouteSchedule, RouteScheduleHistory
 
 
-def schedule_snapshot(schedule: RouteSchedule, *, producers=None) -> dict:
+def schedule_snapshot(schedule: RouteSchedule, *, producers=None, routes=None) -> dict:
     producers = list(schedule.producers.all() if producers is None else producers)
     return {
+        "routes": ", ".join(sorted(r.name for r in (routes or schedule.scheduled_routes))),
+        "producer_routes": schedule.producer_routes,
         "scheduled_date": schedule.scheduled_date.isoformat(),
         "shift": schedule.shift,
         "shift_label": schedule.get_shift_display(),
@@ -39,7 +41,7 @@ def schedule_changes(before, after):
     fields = (
         ("scheduled_date", "scheduled_date", "Fecha"), ("shift", "shift_label", "Turno"),
         ("collection_type", "collection_type_label", "Producto"), ("status", "status_label", "Estado"),
-        ("driver_id", "driver", "Conductor"), ("route_id", "route", "Ruta"),
+        ("driver_id", "driver", "Conductor"), ("routes", "routes", "Rutas"),
         ("vehicle_id", "vehicle", "Placa"), ("notes", "notes", "Observaciones"),
         ("override_reason", "override_reason", "Motivo del reemplazo"),
     )
@@ -81,7 +83,7 @@ def schedule_pdf(schedule: RouteSchedule) -> bytes:
         f"Tipo de recoleccion: {schedule.get_collection_type_display()}",
         f"Estado: {schedule.get_status_display()}",
         f"Conductor: {schedule.driver.get_full_name() or schedule.driver.username}",
-        f"Ruta: {schedule.route.name}",
+        f"Rutas: {schedule.route_labels}",
         f"Placa: {schedule.vehicle.plate}",
         f"Creada por: {schedule.created_by.get_full_name() or schedule.created_by.username}",
         f"Ultima modificacion por: {schedule.updated_by.get_full_name() or schedule.updated_by.username}",

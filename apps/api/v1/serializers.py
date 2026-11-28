@@ -22,8 +22,8 @@ class ProducerRequestSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ProducerRequest
-        fields = ["id", "external_id", "name", "fiscal_category", "document_type", "requested_products", "document_number", "farm_name", "phone", "municipality", "village", "notes", "email_status", "emailed_at", "created_at"]
-        read_only_fields = ["id", "email_status", "emailed_at", "created_at"]
+        fields = ["id", "external_id", "name", "fiscal_category", "document_type", "requested_products", "document_number", "farm_name", "phone", "municipality", "village", "notes", "email_status", "emailed_at", "created_at", "review_status", "review_reason", "resolved_producer"]
+        read_only_fields = ["id", "email_status", "emailed_at", "created_at", "review_status", "review_reason", "resolved_producer"]
 from apps.operations.services import create_receipt
 
 
@@ -45,7 +45,7 @@ class ProducerSerializer(serializers.ModelSerializer):
 class ProductSerializer(serializers.ModelSerializer):
     class Meta:
         model = CollectionProduct
-        fields = ["id", "code", "name", "active"]
+        fields = ["id", "code", "name", "active", "family"]
 
 
 class VehicleInspectionSerializer(serializers.ModelSerializer):
@@ -68,6 +68,8 @@ class VehicleInspectionSerializer(serializers.ModelSerializer):
                                         ended_at__isnull=True).exists()
         ):
             raise serializers.ValidationError("La placa no está programada para su usuario hoy.")
+        if not vehicle.tracks_odometer:
+            attrs["odometer_km"] = None
         instance = VehicleInspection(**attrs, driver=self.context["request"].user)
         try:
             instance.full_clean(exclude=["external_id"])
@@ -85,12 +87,16 @@ class RouteSerializer(serializers.ModelSerializer):
 class VehicleSerializer(serializers.ModelSerializer):
     class Meta:
         model = Vehicle
-        fields = ["id", "plate", "route", "name", "driver", "driver_name", "driver_document", "driver_phone", "capacity_liters", "notes", "active"]
+        fields = ["id", "plate", "tracks_odometer", "route", "name", "driver", "driver_name", "driver_document", "driver_phone", "capacity_liters", "notes", "active"]
 
 
 class RouteScheduleSerializer(serializers.ModelSerializer):
     driver_name = serializers.SerializerMethodField()
-    route_name = serializers.CharField(source="route.name", read_only=True)
+    route_name = serializers.CharField(source="route_labels", read_only=True)
+    route_ids = serializers.SerializerMethodField()
+
+    def get_route_ids(self, obj):
+        return [str(route.pk) for route in obj.scheduled_routes]
     vehicle_plate = serializers.CharField(source="vehicle.plate", read_only=True)
     producer_details = serializers.SerializerMethodField()
     product_id = serializers.SerializerMethodField()
@@ -102,21 +108,24 @@ class RouteScheduleSerializer(serializers.ModelSerializer):
         return obj.driver.get_full_name() or obj.driver.username
 
     def get_product_id(self, obj):
-        from apps.operations.services.dispatch import PRODUCT_CODES
-        if "codes_to_id" not in self.context:
-            self.context["codes_to_id"] = dict(CollectionProduct.objects.filter(active=True, code__in=PRODUCT_CODES.values()).values_list("code", "pk"))
-        return self.context["codes_to_id"].get(PRODUCT_CODES.get(obj.collection_type))
+        from apps.operations.services.dispatch import product_for
+        if obj.collection_type not in self.context.setdefault("chosen_products", {}):
+            self.context["chosen_products"][obj.collection_type] = product_for(obj.collection_type)
+        value = self.context["chosen_products"][obj.collection_type]
+        return value.pk if value else None
 
     def get_producer_details(self, obj):
-        return [{"id": str(p.id), "name": p.name, "farm_name": p.farm_name, "village": p.village} for p in obj.producers.all()]
+        return [{"id": str(p.id), "name": p.name, "farm_name": p.farm_name, "village": p.village, "route": obj.producer_routes.get(str(p.pk), str(obj.route_id))} for p in obj.producers.all()]
 
     class Meta:
         model = RouteSchedule
-        fields = ["id", "scheduled_date", "shift", "shift_label", "collection_type", "collection_type_label", "product_id", "status", "status_label", "driver", "driver_name", "route", "route_name", "vehicle", "vehicle_plate", "producer_details", "notes", "updated_at"]
+        fields = ["id", "scheduled_date", "shift", "shift_label", "collection_type", "collection_type_label", "product_id", "status", "status_label", "driver", "driver_name", "route", "route_name", "route_ids", "vehicle", "vehicle_plate", "producer_details", "notes", "updated_at"]
 
 
 class RouteTripSerializer(serializers.ModelSerializer):
     reopened_at = serializers.SerializerMethodField()
+    shift_label = serializers.CharField(source="schedule.get_shift_display", read_only=True, default="Sin turno")
+    tracks_odometer = serializers.BooleanField(source="uses_odometer", read_only=True)
     schedule = serializers.UUIDField(source="schedule_id", required=False, allow_null=True)
 
     def get_reopened_at(self, obj):
@@ -130,8 +139,8 @@ class RouteTripSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = RouteTrip
-        fields = ["id", "schedule", "product", "product_name", "inspection", "route", "route_name", "vehicle", "vehicle_plate", "driver", "driver_name", "started_at", "ended_at", "reopened_at", "notes"]
-        read_only_fields = ["id", "driver", "driver_name", "started_at", "ended_at", "reopened_at"]
+        fields = ["id", "schedule", "shift_label", "tracks_odometer", "arrived_at", "arrival_odometer_km", "product", "product_name", "inspection", "route", "route_name", "vehicle", "vehicle_plate", "driver", "driver_name", "started_at", "ended_at", "reopened_at", "notes"]
+        read_only_fields = ["id", "driver", "driver_name", "started_at", "ended_at", "reopened_at", "arrived_at", "arrival_odometer_km"]
 
 
 class MilkReceiptSerializer(serializers.ModelSerializer):
@@ -141,10 +150,17 @@ class MilkReceiptSerializer(serializers.ModelSerializer):
 
     product_name = serializers.CharField(source="product.name", read_only=True)
     amounts = serializers.SerializerMethodField()
+    unit_price = serializers.SerializerMethodField()
+
+    def get_unit_price(self, obj):
+        value = self.get_amounts(obj)["unit_price"]
+        return str(value) if value is not None else None
 
     def get_amounts(self, obj):
         from apps.operations.services.pricing import receipt_amounts
-        return receipt_amounts(obj)
+        if not hasattr(obj, "_api_amounts"):
+            obj._api_amounts = receipt_amounts(obj)
+        return obj._api_amounts
     external_id = serializers.UUIDField(required=False, validators=[])
     collected_by_username = serializers.CharField(source="collected_by.username", read_only=True)
     collected_by_name = serializers.SerializerMethodField()

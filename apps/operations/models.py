@@ -83,6 +83,7 @@ class Producer(UUIDTimeStampedModel):
 
 
 class CollectionProduct(UUIDTimeStampedModel):
+    family = models.CharField(max_length=4, choices=[("MILK", "Leche"), ("WHEY", "Suero")], default="MILK", db_index=True)
     code = models.SlugField(max_length=40, unique=True)
     name = models.CharField(max_length=100, unique=True)
     active = models.BooleanField(default=True)
@@ -139,6 +140,7 @@ class PurchaseTerms(UUIDTimeStampedModel):
 
 
 class Vehicle(UUIDTimeStampedModel):
+    tracks_odometer = models.BooleanField("Maneja kilometraje", default=True)
     plate = models.CharField(max_length=12, unique=True)
     name = models.CharField(max_length=100, blank=True)
     route = models.ForeignKey("Route", on_delete=models.PROTECT, related_name="vehicles", null=True, blank=True)
@@ -220,8 +222,8 @@ class RouteSchedule(UUIDTimeStampedModel):
     """Planned collection route. Changes are versioned separately from actual trips."""
 
     class Shift(models.TextChoices):
-        DAY = "DAY", "Día"
-        NIGHT = "NIGHT", "Noche"
+        DAY = "DAY", "Turno AM"
+        NIGHT = "NIGHT", "Turno PM"
 
     class CollectionType(models.TextChoices):
         MILK = "MILK", "Leche"
@@ -239,6 +241,8 @@ class RouteSchedule(UUIDTimeStampedModel):
     driver = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="route_schedules")
     route = models.ForeignKey(Route, on_delete=models.PROTECT, related_name="schedules")
     vehicle = models.ForeignKey(Vehicle, on_delete=models.PROTECT, related_name="schedules")
+    producer_routes = models.JSONField(default=dict, blank=True)
+    routes = models.ManyToManyField(Route, related_name="multi_schedules", blank=True)
     producers = models.ManyToManyField(Producer, related_name="route_schedules")
     notes = models.TextField(max_length=1500, blank=True)
     override_reason = models.CharField("motivo del cambio para el turno", max_length=500, blank=True)
@@ -283,6 +287,15 @@ class RouteSchedule(UUIDTimeStampedModel):
             f"Cambio para este turno. Rutas base: {routes}. Placas base: {plates}. "
             f"Ruta programada: {self.route.name}. Placa programada: {self.vehicle.plate}. Motivo: {self.override_reason}"
         )
+
+    @property
+    def scheduled_routes(self):
+        values = list(self.routes.all()) if self.pk else []
+        return values or [self.route]
+
+    @property
+    def route_labels(self):
+        return ", ".join(route.name for route in self.scheduled_routes)
 
     def __str__(self):
         return f"{self.scheduled_date} · {self.get_shift_display()} · {self.route} · {self.driver}"
@@ -334,6 +347,14 @@ class DocumentSequence(models.Model):
 
 class RouteTrip(UUIDTimeStampedModel):
     """An actual driver shift; timestamps are set by the server."""
+
+    tracks_odometer = models.BooleanField(null=True)
+    arrived_at = models.DateTimeField(null=True, blank=True)
+    arrival_odometer_km = models.PositiveIntegerField(null=True, blank=True)
+
+    @property
+    def uses_odometer(self):
+        return self.vehicle.tracks_odometer if self.tracks_odometer is None else self.tracks_odometer
 
     schedule = models.OneToOneField("RouteSchedule", on_delete=models.PROTECT, null=True, blank=True, related_name="execution")
     route = models.ForeignKey(Route, on_delete=models.PROTECT, related_name="trips")
@@ -454,6 +475,18 @@ class WeighbridgeRevision(models.Model):
 
 
 class ProducerRequest(UUIDTimeStampedModel):
+    class Review(models.TextChoices):
+        PENDING = "PENDING", "Pendiente"
+        APPROVED = "APPROVED", "Aprobada"
+        REJECTED = "REJECTED", "Rechazada"
+        NEEDS_INFO = "NEEDS_INFO", "Por completar"
+
+    review_status = models.CharField(max_length=12, choices=Review.choices, default=Review.PENDING, db_index=True)
+    resolved_producer = models.ForeignKey(Producer, on_delete=models.PROTECT, null=True, blank=True)
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    review_reason = models.TextField(max_length=1000, blank=True)
+
     class EmailStatus(models.TextChoices):
         PENDING = "PENDING", "Pendiente"
         SENT = "SENT", "Correo enviado"
@@ -559,8 +592,10 @@ class MilkReceipt(UUIDTimeStampedModel):
         if self.trip_id:
             if self.vehicle_id != self.trip.vehicle_id:
                 errors["vehicle"] = "El vehículo debe coincidir con el recorrido asociado."
-            if self.route_id != self.trip.route_id:
-                errors["route"] = "La ruta debe coincidir con el recorrido asociado."
+            scheduled_route = self.trip.schedule.producer_routes.get(str(self.producer_id)) if self.trip.schedule_id else None
+            expected_route = scheduled_route or str(self.trip.route_id)
+            if str(self.route_id) != expected_route:
+                errors["route"] = "La ruta debe coincidir con la programada para el productor."
         if errors:
             raise ValidationError(errors)
 
@@ -583,7 +618,7 @@ class VehicleInspection(UUIDTimeStampedModel):
     driver = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="vehicle_inspections")
     vehicle = models.ForeignKey(Vehicle, on_delete=models.PROTECT, related_name="inspections")
     inspected_on = models.DateField(default=timezone.localdate, db_index=True)
-    odometer_km = models.PositiveIntegerField()
+    odometer_km = models.PositiveIntegerField(null=True, blank=True)
     brakes = models.CharField(max_length=5, choices=Condition.choices)
     tires = models.CharField(max_length=5, choices=Condition.choices)
     lights = models.CharField(max_length=5, choices=Condition.choices)
@@ -602,6 +637,8 @@ class VehicleInspection(UUIDTimeStampedModel):
         return any(getattr(self, field) == "ISSUE" for field in ("brakes", "tires", "lights", "fluids", "tank_hygiene", "documents", "safety_kit"))
 
     def clean(self):
+        if self._state.adding and self.vehicle_id and self.vehicle.tracks_odometer and self.odometer_km is None:
+            raise ValidationError({"odometer_km": "La placa requiere kilometraje."})
         if self.has_issues and not self.observations.strip():
             raise ValidationError({"observations": "Describa las novedades de la inspección."})
         if self.safe_to_operate and any(getattr(self, field) == "ISSUE" for field in ("brakes", "tires", "tank_hygiene", "documents")):
@@ -631,3 +668,38 @@ class SchedulePlanningDay(models.Model):
     """Shared lock for writes and mail snapshots of the same planned date."""
 
     date = models.DateField(primary_key=True)
+
+
+class PricePeriod(UUIDTimeStampedModel):
+    name = models.CharField(max_length=120)
+    start = models.DateField("Desde")
+    end = models.DateField("Hasta inclusive")
+    closed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-start"]
+
+    def __str__(self):
+        return f"{self.name} · {self.start} a {self.end}"
+
+
+class PeriodPrice(UUIDTimeStampedModel):
+    period = models.ForeignKey(PricePeriod, on_delete=models.PROTECT)
+    producer = models.ForeignKey(Producer, on_delete=models.PROTECT)
+    product = models.ForeignKey(CollectionProduct, on_delete=models.PROTECT)
+    start = models.DateField("Desde")
+    end = models.DateField("Hasta inclusive")
+    price = models.DecimalField(max_digits=14, decimal_places=2, validators=[MinValueValidator(Decimal("0"))])
+    adjustments = models.JSONField(default=list)
+    exceptional = models.BooleanField("Ajuste excepcional", default=False)
+    reason = models.CharField("Justificación", max_length=500)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+
+    class Meta:
+        ordering = ["-created_at", "-pk"]
+
+
+class FinancialClose(UUIDTimeStampedModel):
+    period = models.OneToOneField(PricePeriod, on_delete=models.PROTECT, related_name="financial_close")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    snapshot = models.JSONField(default=dict)

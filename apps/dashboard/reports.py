@@ -26,7 +26,7 @@ def filtered_data(filters):
     for key in ("route", "vehicle"):
         if filters.get(key):
             receipts = receipts.filter(**{key: filters[key]})
-            trips = trips.filter(**{key: filters[key]})
+            trips = (trips.filter(Q(route=filters[key]) | Q(schedule__routes=filters[key])).distinct() if key == "route" else trips.filter(**{key: filters[key]}))
     if filters.get("product"):
         receipts = receipts.filter(product=filters["product"])
         trips = trips.filter(Q(receipts__product=filters["product"]) | Q(receipts__isnull=True, product=filters["product"])).distinct()
@@ -115,4 +115,4 @@ def _financial_export_rows(receipts):
     from apps.operations.services.pricing import receipt_amounts
     for r in receipts.select_related("product").iterator():
         amounts = receipt_amounts(r) if r.status == "CONFIRMED" else {"gross": 0, "deductions": 0, "taxes": 0, "net": 0, "priced": False}
-        yield [r.internal_number, r.producer.name, r.product.name, r.effective_liters, r.unit_price, amounts["gross"], amounts["deductions"], amounts["taxes"], amounts["net"], "Sí" if amounts["priced"] else "No / anulado"]
+        yield [r.internal_number, r.producer.name, r.product.name, r.effective_liters, amounts.get("unit_price", r.unit_price), amounts["gross"], amounts["deductions"], amounts["taxes"], amounts["net"], "Sí" if amounts["priced"] else "No / anulado"]

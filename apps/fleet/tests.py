@@ -23,6 +23,12 @@ def photo():
 
 class FleetTests(TestCase):
     def setUp(self):
+        from datetime import datetime, time
+        from unittest.mock import patch
+        now = timezone.make_aware(datetime.combine(timezone.localdate(), time(13)))
+        clock = patch("django.utils.timezone.now", return_value=now)
+        clock.start()
+        self.addCleanup(clock.stop)
         self.driver = make_user(username='driver', role='DRIVER')
         self.other = make_user(username='other', role='DRIVER')
         self.admin = make_user()

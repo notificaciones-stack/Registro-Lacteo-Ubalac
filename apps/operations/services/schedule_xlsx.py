@@ -97,14 +97,15 @@ def schedule_xlsx(day, schedules) -> bytes:
         common = [
             number, day, schedule.get_shift_display(), schedule.get_collection_type_display(),
             schedule.driver.get_full_name() or schedule.driver.username,
-            schedule.vehicle.plate, schedule.route.name,
+            schedule.vehicle.plate, schedule.route_labels,
         ]
         warning = schedule.dispatch_warning
         status = "Revisar vínculos" if warning else schedule.get_status_display()
         day_rows.append([*common, len(producers), preview, status, " · ".join(
             filter(None, (warning, schedule.assignment_observation, schedule.notes)),
         )])
-        producer_rows.extend([*common, p.name, p.farm_name, p.village, status] for p in producers)
+        route_names = {str(r.pk): r.name for r in schedule.scheduled_routes}
+        producer_rows.extend([*common[:-1], route_names.get(schedule.producer_routes.get(str(p.pk)), schedule.route.name), p.name, p.farm_name, p.village, status] for p in producers)
         active_count += schedule.status != RouteSchedule.Status.CANCELLED
 
     workbook = Workbook()
@@ -113,8 +114,8 @@ def schedule_xlsx(day, schedules) -> bytes:
     detail = workbook.create_sheet("Productores")
     plan.sheet_properties.tabColor = "205666"
     detail.sheet_properties.tabColor = "6C9EAD"
-    first_columns = ["Asignación", "Fecha", "Turno", "Producto", "Conductor", "Placa", "Ruta"]
-    first_widths = [13, 13, 10, 12, 27, 12, 25]
+    first_columns = ["Asignación", "Fecha", "Turno", "Producto", "Conductor", "Placa", "Ruta(s)"]
+    first_widths = [13, 13, 14, 12, 27, 12, 25]
     total = len(day_rows)
     summary = (
         f"Asignaciones: {total}. No canceladas: {active_count}. Canceladas: {total - active_count}."

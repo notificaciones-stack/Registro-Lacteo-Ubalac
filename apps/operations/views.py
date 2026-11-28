@@ -106,32 +106,6 @@ class DriverListView(DriverModuleGateMixin, RoleRequiredMixin, ListView):
         return qs
 
 
-def lock_selected_vehicles(form, user):
-    selected = set(form.cleaned_data["vehicles"].values_list("pk", flat=True))
-    locked = list(Vehicle.objects.select_for_update().filter(pk__in=selected))
-    if len(locked) != len(selected) or any(vehicle.driver_id not in (None, user.pk) for vehicle in locked):
-        form.add_error("vehicles", "Una placa seleccionada fue asignada a otro conductor. Actualice la página.")
-        return None
-    return selected
-
-
-def save_driver_assignments(form, user):
-    profile = form.save()
-    route_by_vehicle = form.cleaned_data["vehicle_route_ids"]
-    profile.routes.set(form.cleaned_data["base_route_ids"])
-    now = timezone.now()
-    Vehicle.objects.filter(driver=user).exclude(pk__in=route_by_vehicle).update(driver=None, updated_at=now)
-    plates_by_route = {}
-    for plate, route in route_by_vehicle.items():
-        plates_by_route.setdefault(route, []).append(plate)
-    for route, plates in plates_by_route.items():
-        Vehicle.objects.filter(pk__in=plates).update(
-            route_id=route, driver=user, driver_name=user.get_full_name() or user.username,
-            driver_document=profile.document_number, driver_phone=profile.phone, updated_at=now,
-        )
-    return profile
-
-
 def driver_assignment_audit(profile, user):
     return {
         "driver": user.username,
@@ -155,16 +129,13 @@ class DriverCreateView(DriverModuleGateMixin, RoleRequiredMixin, FormView):
     def form_valid(self, form):
         with transaction.atomic():
             user = form.instance.user
-            selected = lock_selected_vehicles(form, user)
-            if selected is None:
-                return self.form_invalid(form)
             user.username = form.cleaned_data["username"]
             user.first_name = form.cleaned_data["first_name"].strip()
             user.last_name = form.cleaned_data["last_name"].strip()
             user.email = form.cleaned_data["email"]
             user.set_password(form.cleaned_data["password1"])
             user.save()
-            profile = save_driver_assignments(form, user)
+            profile = form.save()
             profile.encrypted_login_password = encrypt_driver_password(form.cleaned_data["password1"])
             profile.save(update_fields=["encrypted_login_password", "updated_at"])
             record_event(actor=self.request.user, action=AuditEvent.Action.CREATE, instance=profile,
@@ -253,14 +224,12 @@ class DriverConfigurationView(DriverModuleGateMixin, RoleRequiredMixin, FormView
     def form_valid(self, form):
         with transaction.atomic():
             user = self.driver
-            if lock_selected_vehicles(form, user) is None:
-                return self.form_invalid(form)
             user.first_name = form.cleaned_data["first_name"].strip()
             user.last_name = form.cleaned_data["last_name"].strip()
             user.username = form.cleaned_data["username"]
             user.email = form.cleaned_data["email"]
             user.save(update_fields=["first_name", "last_name", "username", "email"])
-            profile = save_driver_assignments(form, user)
+            profile = form.save()
             record_event(actor=self.request.user, action=AuditEvent.Action.UPDATE, instance=profile,
                          changes=driver_assignment_audit(profile, user), request=self.request)
         messages.success(self.request, "Configuración del conductor actualizada.")
@@ -690,7 +659,7 @@ class DuplicateReceiptAlertsView(RoleRequiredMixin, TemplateView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context["alerts"] = (MilkReceipt.objects.filter(trip__isnull=False, status=MilkReceipt.Status.CONFIRMED)
+        context["alerts"] = (MilkReceipt.objects.filter(trip__isnull=False, status=MilkReceipt.Status.CONFIRMED, product__family="MILK")
             .values("trip_id", "producer_id", "producer__name", "product_id", "product__name", "trip__route__name", "trip__started_at")
             .annotate(total=Count("id")).filter(total__gt=1).order_by("-total", "producer__name")[:100])
         return context
@@ -707,7 +676,7 @@ class DuplicateReceiptReviewView(RoleRequiredMixin, FormView):
         return super().dispatch(request, *args, **kwargs)
 
     def candidate_queryset(self):
-        qs = MilkReceipt.objects.filter(trip=self.trip, producer=self.producer, status=MilkReceipt.Status.CONFIRMED)
+        qs = MilkReceipt.objects.filter(trip=self.trip, producer=self.producer, status=MilkReceipt.Status.CONFIRMED, product__family="MILK")
         product = self.kwargs.get("product_id")
         if product:
             return qs.filter(product_id=product)

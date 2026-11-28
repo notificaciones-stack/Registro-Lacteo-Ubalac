@@ -4,7 +4,7 @@
 {% include "operations/product_filter.html" %}
 <div class="page-header">
   <div class="module-title">{% include "includes/module_icon.html" with icon="producers" tone="amber" %}<div><span class="eyebrow">CATÁLOGO OPERATIVO</span><h1>Productores</h1><p>Proveedores habilitados para el registro de recibidos.</p></div></div>
-  <div class="page-actions"><a class="button button-secondary" href="{% url 'operations:bulk_export' 'producers' %}">Exportar Excel</a>{% if module_access.producers == 'EDIT' %}<a class="button button-secondary" href="{% url 'operations:bulk_import' 'producers' %}">Importar Excel</a><a class="button button-primary" href="{% url 'operations:producer_create' %}">Nuevo productor</a>{% endif %}</div>
+  <div class="page-actions">{% if module_access.producer_requests != "HIDDEN" %}<a class="button button-secondary" href="{% url 'operations:producer_requests' %}">Solicitudes de productores</a>{% endif %}<a class="button button-secondary" href="{% url 'operations:bulk_export' 'producers' %}">Exportar Excel</a>{% if module_access.producers == 'EDIT' %}<a class="button button-secondary" href="{% url 'operations:bulk_import' 'producers' %}">Importar Excel</a><a class="button button-primary" href="{% url 'operations:producer_create' %}">Nuevo productor</a>{% endif %}</div>
 </div>
 <section class="panel">
   <form class="search-bar" method="get"><label class="sr-only" for="q">Buscar</label><input id="q" name="q" value="{{ query }}" placeholder="Nombre, documento, finca o municipio"><button class="button button-secondary" type="submit">Buscar</button></form>

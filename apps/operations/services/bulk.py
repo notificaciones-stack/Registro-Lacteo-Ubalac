@@ -7,7 +7,7 @@ from datetime import datetime, time
 from decimal import Decimal, InvalidOperation
 
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.http import HttpResponse
 from django.utils import timezone
 from openpyxl import load_workbook
@@ -69,6 +69,18 @@ def with_active(row, value):
     return row
 
 
+class CellError(ValueError):
+    def __init__(self, header, message):
+        self.header = header
+        super().__init__(message)
+
+
+def xlsx_error(number, error, index):
+    header = getattr(error, "header", "")
+    pos = index.get(norm(header))
+    return f"Productores · Fila {number}" + (f" · columna {get_column_letter(pos + 1)} ({header})" if pos is not None else f" · {header}" if header else "") + f": {error}"
+
+
 def parse_row(kind, data):
     get = lambda index: data.get(norm(HEADERS[kind][index]), "")
     if kind == "routes":
@@ -76,20 +88,26 @@ def parse_row(kind, data):
     if kind == "producers":
         category = {"cuantias menores": "SMALL", "small": "SMALL", "documento soporte": "SUPPORT", "support": "SUPPORT", "facturacion electronica": "ELECTRONIC", "electronic": "ELECTRONIC", "": "SUPPORT"}.get(norm(get(9)))
         if not category:
-            raise ValueError("Clasificación desconocida.")
+            raise CellError(HEADERS["producers"][9], "Clasificación desconocida.")
         dtype = norm(get(0))
         dtype = {"cedula": "CC", "cedula de ciudadania": "CC", "cc": "CC", "nit": "NIT", "ce": "CE", "cedula de extranjeria": "CE", "otro": "OTHER"}.get(dtype)
         if not dtype and (category != "SMALL" or cell(get(0))):
-            raise ValueError("Tipo de documento desconocido.")
+            raise CellError(HEADERS["producers"][0], "Tipo de documento desconocido.")
+        if not cell(get(1)) and category != "SMALL":
+            raise CellError(HEADERS[kind][1], "Falta el documento.")
+        if not cell(get(2)):
+            raise CellError(HEADERS[kind][2], "Falta el nombre.")
+        if cell(get(8)) and norm(get(8)) not in {"activo", "activa", "inactivo", "inactiva", "si", "no", "true", "false"}:
+            raise CellError(HEADERS[kind][8], "Estado inválido.")
         row = with_active({"fiscal_category": category, "document_type": dtype or "", "document_number": "".join((cell(get(1)) if category == "SMALL" else required(get(1), "el documento")).split()).upper(), "name": required(get(2), "el nombre"), "farm_name": cell(get(3)), "phone": cell(get(4)), "municipality": cell(get(5)), "village": cell(get(6)), "notes": cell(get(7))}, get(8))
         for index, field, model, lookup in [(13, "assigned_driver", User, "username"), (14, "assigned_route", Route, "name"), (15, "assigned_vehicle", Vehicle, "plate")]:
             if norm(HEADERS[kind][index]) in data:
                 value = cell(get(index))
                 obj = model.objects.filter(**{lookup + "__iexact": value}).first() if value else None
                 if value and (obj is None or not getattr(obj, "active", getattr(obj, "is_active", True))):
-                    raise ValueError(f"Asignación inexistente o inactiva: {value}.")
+                    raise CellError(HEADERS[kind][index], f"Asignación inexistente o inactiva: {value}.")
                 if field == "assigned_driver" and obj and obj.role not in {"DRIVER", "COLLECTOR"}:
-                    raise ValueError("El usuario debe ser conductor o recolector.")
+                    raise CellError(HEADERS[kind][index], "El usuario debe ser conductor o recolector.")
                 row[field] = obj
         row["_provider_id"] = cell(get(12))
         row["_products"] = cell(get(10))
@@ -135,14 +153,20 @@ def read_rows(upload, kind):
         headers = next(rows, None)
         if not headers:
             raise ValueError("La hoja está vacía.")
-        index = {norm(value): position for position, value in enumerate(headers) if value}
+        index = {}
+        for position, value in enumerate(headers):
+            key = norm(value)
+            if key and key in index and kind == "producers":
+                raise ValueError(f"Productores · fila 1 · columna {get_column_letter(position + 1)}: encabezado duplicado ({value}).")
+            if key:
+                index[key] = position
         needed = HEADERS[kind][:1] if kind == "routes" else HEADERS[kind][:8] if kind == "producers" else HEADERS[kind][:7] if kind == "vehicles" else HEADERS[kind][:12]
         missing = [h for h in needed if norm(h) not in index]
         if missing:
             raise ValueError("Faltan columnas: " + ", ".join(missing))
         data_rows = []
         errors = []
-        seen = set()
+        seen = {}
         for number, values in enumerate(rows, 2):
             if number > 5002:
                 raise ValueError("Máximo 5000 filas por importación.")
@@ -166,6 +190,9 @@ def read_rows(upload, kind):
                     limits["name"] = 120
                 for field, maximum in limits.items():
                     if len(cell(parsed.get(field))) > maximum:
+                        mapping = {"name": 2, "document_number": 1, "farm_name": 3, "phone": 4, "municipality": 5, "village": 6, "notes": 7}
+                        if kind == "producers" and field in mapping:
+                            raise CellError(HEADERS[kind][mapping[field]], f"Máximo {maximum} caracteres.")
                         raise ValueError(f"El campo {field} supera {maximum} caracteres.")
                 if kind == "producers":
                     key = parsed["_provider_id"] or ((parsed["document_type"], parsed["document_number"]) if parsed["document_number"] else ("SMALL", norm(parsed["name"])))
@@ -178,11 +205,15 @@ def read_rows(upload, kind):
                 if key in seen:
                     if kind == "routes":
                         continue
+                    if kind == "producers":
+                        raise CellError(HEADERS[kind][12 if parsed["_provider_id"] else 1 if parsed["document_number"] else 2], f"Identificador repetido; primera aparición en fila {seen[key]}.")
                     raise ValueError("Identificador repetido en el archivo.")
-                seen.add(key)
+                seen[key] = number
+                if kind == "producers":
+                    parsed["_columns"] = index
                 data_rows.append((number, parsed))
             except ValueError as exc:
-                errors.append(f"Fila {number}: {exc}")
+                errors.append(xlsx_error(number, exc, index) if kind == "producers" else f"Fila {number}: {exc}")
         if not data_rows and not errors:
             errors.append("No hay filas para importar.")
         return data_rows, errors
@@ -213,12 +244,24 @@ def import_workbook(upload, kind, user, request=None):
             username = row["driver_username"]
             if username and not User.objects.filter(username=username, is_active=True, role__in=[User.Role.DRIVER, User.Role.COLLECTOR]).exists():
                 errors.append(f"Fila {number}: usuario conductor inexistente o sin rol de conductor/recolector ({username}).")
-    if errors:
+    if errors and kind != "producers":
         return 0, 0, errors[:50]
     created = updated = 0
     for index, (number, row) in enumerate(rows):
         if kind == "producers":
-            is_created = import_producer_row(row, user)
+            columns = row.pop("_columns")
+            try:
+                with transaction.atomic():
+                    is_created = import_producer_row(row, user)
+            except CellError as error:
+                errors.append(xlsx_error(number, error, columns))
+                continue
+            except (ValidationError, IntegrityError) as error:
+                mapping = {"document_type": 0, "document_number": 1, "name": 2, "farm_name": 3, "phone": 4, "municipality": 5, "village": 6, "notes": 7, "assigned_driver": 13, "assigned_route": 14, "assigned_vehicle": 15}
+                fields = getattr(error, "message_dict", {"document_number": ["Conflicto con el documento del maestro."]})
+                for field, detail in fields.items():
+                    errors.extend(xlsx_error(number, CellError(HEADERS[kind][mapping.get(field, 1)], message), columns) for message in detail)
+                continue
             created += is_created
             updated += not is_created
             continue
@@ -245,6 +288,9 @@ def import_workbook(upload, kind, user, request=None):
         record_event(actor=user, action=AuditEvent.Action.CREATE if is_created else AuditEvent.Action.UPDATE, instance=obj, changes={"imported_from": SHEETS[kind], "row": number}, request=request)
         created += is_created
         updated += not is_created
+    if errors:
+        transaction.set_rollback(True)
+        return 0, 0, errors
     return created, updated, []
 
 
@@ -307,16 +353,16 @@ def import_producer_row(row, user):
         try:
             pk = uuid.UUID(provider_id)
         except ValueError:
-            raise ValidationError("ID de proveedor inválido.")
+            raise CellError(HEADERS["producers"][12], "ID de proveedor inválido.")
         obj = Producer.objects.filter(pk=pk).first()
         if not obj:
-            raise ValidationError("ID de proveedor inexistente; déjelo vacío para crear.")
+            raise CellError(HEADERS["producers"][12], "ID de proveedor inexistente; déjelo vacío para crear.")
     elif row["document_number"]:
         obj = Producer.objects.filter(document_type=row["document_type"], document_number=row["document_number"]).first()
     else:
         matches = Producer.objects.filter(name__iexact=row["name"], fiscal_category="SMALL")
         if matches.count() > 1:
-            raise ValidationError("Proveedor ambiguo; use el ID proveedor de la exportación.")
+            raise CellError(HEADERS["producers"][2], "Proveedor ambiguo; use el ID proveedor de la exportación.")
         obj = matches.first()
     is_created = obj is None
     obj = obj or Producer()
@@ -328,20 +374,20 @@ def import_producer_row(row, user):
         if not (user.is_superuser or user.role == "ADMIN"):
             names = {n.strip() for n in fiscal.split("|") if n.strip()}
             if names != set(obj.deductions.values_list("name", flat=True)):
-                raise ValidationError("Solo el administrador puede asignar retenciones desde Excel.")
+                raise CellError(HEADERS["producers"][11], "Solo el administrador puede asignar retenciones desde Excel.")
         else:
             names = [n.strip() for n in fiscal.split("|") if n.strip()]
             parameters = FiscalParameter.objects.filter(name__in=names)
             if parameters.count() != len(set(names)):
-                raise ValidationError("Retención desconocida. Créela primero en el módulo de parámetros.")
+                raise CellError(HEADERS["producers"][11], "Retención desconocida. Créela primero en el módulo de parámetros.")
             if sum((p.rate for p in parameters if p.kind == "WITHHOLDING" and p.active), Decimal("0")) > 100:
-                raise ValidationError("La suma de retenciones supera 100 %.")
+                raise CellError(HEADERS["producers"][11], "La suma de retenciones supera 100 %.")
             obj.deductions.set(parameters)
     if codes:
         codes = [c.strip() for c in codes.split("|") if c.strip()]
         selected = list(CollectionProduct.objects.filter(code__in=codes, active=True))
         if len(selected) != len(set(codes)):
-            raise ValidationError("Producto inexistente o inactivo.")
+            raise CellError(HEADERS["producers"][10], "Producto inexistente o inactivo.")
         obj.product_prices.exclude(product__in=selected).delete()
     elif obj.product_prices.exists():
         selected = list(obj.products.all())
@@ -353,7 +399,7 @@ def import_producer_row(row, user):
             try:
                 price.unit_price = Decimal(cell(prices[product.code]).replace(",", "."))
             except InvalidOperation:
-                raise ValidationError("Precio inválido.") from None
+                raise CellError(f"Precio {product.code} COP/L", "Precio inválido.") from None
         price.full_clean()
         price.save()
     snapshot_terms(obj)

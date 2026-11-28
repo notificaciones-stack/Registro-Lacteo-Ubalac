@@ -2,7 +2,7 @@
 from collections import defaultdict
 
 from django.core.exceptions import ValidationError
-from django.db.models import F, Q
+from django.db import models
 from django.utils import timezone
 
 from ..models import CollectionProduct, DriverProfile, ProducerProduct, RouteSchedule, Vehicle
@@ -17,7 +17,7 @@ def field_driver(user):
 
 
 def product_for(collection_type):
-    return CollectionProduct.objects.filter(active=True, code=PRODUCT_CODES.get(collection_type)).first()
+    return CollectionProduct.objects.filter(active=True, family=collection_type).order_by(models.Case(models.When(code=PRODUCT_CODES.get(collection_type), then=0), default=1), "code").first()
 
 
 def producer_products(producer_ids=None):
@@ -37,9 +37,9 @@ def incompatible_producers(producers, collection_type, configured=None):
     producers = list(producers)
     if configured is None:
         configured = producer_products([producer.pk for producer in producers])
-    code = PRODUCT_CODES.get(collection_type)
+    active_codes = set(CollectionProduct.objects.filter(active=True, family=collection_type).values_list("code", flat=True))
     return [producer.name for producer in producers
-            if not producer.active or code not in configured.get(producer.pk, {"leche"})]
+            if not producer.active or not (active_codes & configured.get(producer.pk, {"leche"}))]
 
 
 def producer_problem(names):
@@ -50,7 +50,7 @@ def producer_problem(names):
 
 
 def needs_schedule_override(driver, route, vehicle):
-    return vehicle.route_id != route.pk or vehicle.driver_id != driver.pk
+    return False  # The published schedule assigns the vehicle and routes.
 
 
 def linked_vehicle_problem(*, driver, route, vehicle, override_reason=""):
@@ -58,16 +58,6 @@ def linked_vehicle_problem(*, driver, route, vehicle, override_reason=""):
         return "Seleccione un conductor activo."
     if not vehicle.active or not route.active:
         return "El vehículo y la ruta deben estar activos."
-    if override_reason:
-        if len(override_reason.strip()) < OVERRIDE_REASON_MIN:
-            return "Indique el motivo del cambio de ruta o placa (mínimo 8 caracteres)."
-        if not vehicle.route_id or not vehicle.route.active:
-            return "Configure una ruta base activa para esta placa antes de usarla en un cambio para el turno."
-        return ""
-    if not vehicle.route_id or vehicle.route_id != route.pk:
-        return "Vincule esta placa a la ruta seleccionada en Vehículos."
-    if not vehicle.driver_id or vehicle.driver_id != driver.pk:
-        return "La placa debe estar vinculada al conductor seleccionado."
     return ""
 
 
@@ -95,17 +85,12 @@ def driver_default_assignments(driver_ids):
 
 def runnable_plans(user, *, today_only=False):
     today = timezone.localdate()
-    codes = active_product_codes()
-    product_types = [kind for kind, code in PRODUCT_CODES.items()
-                     if code in codes]
+    product_types = CollectionProduct.objects.filter(active=True).order_by().values("family")
     qs = RouteSchedule.objects.filter(
         driver=user, status=RouteSchedule.Status.PLANNED, scheduled_date__gte=today,
         driver__is_active=True, driver__role__in=DRIVER_ROLES, vehicle__active=True, route__active=True,
         collection_type__in=product_types, execution__isnull=True,
-    ).filter(
-        Q(vehicle__driver_id=F("driver_id"), vehicle__route_id=F("route_id"))
-        | (Q(vehicle__route__active=True) & ~Q(override_reason="")),
-    ).select_related("driver", "route", "vehicle")
+    ).exclude(pk__in=RouteSchedule.objects.filter(routes__active=False)).select_related("driver", "route", "vehicle").prefetch_related("routes")
     return qs.filter(scheduled_date=today) if today_only else qs
 
 
@@ -114,16 +99,21 @@ def active_product_codes():
 
 
 def driver_plan_for_start(user, route, vehicle, product, schedule_id=None):
-    codes_by_kind = {code: kind for kind, code in PRODUCT_CODES.items()}
+    from .planning import lock_schedule_days
+    lock_schedule_days(timezone.localdate())
     # Lock the base plan before reading its master relations and consuming it.
     qs = runnable_plans(user, today_only=True).filter(route=route, vehicle=vehicle)
     if schedule_id:
         qs = qs.filter(pk=schedule_id)
     if product:
-        qs = qs.filter(collection_type=codes_by_kind.get(product.code, ""))
+        qs = qs.filter(collection_type=product.family)
     plan = qs.select_for_update(of=("self",)).order_by("shift").first()
     if not plan:
         raise ValidationError("No tiene una programación disponible hoy para esa ruta, placa y producto.")
+    if plan.shift == RouteSchedule.Shift.NIGHT:
+        am = RouteSchedule.objects.filter(driver=user, scheduled_date=plan.scheduled_date, shift=RouteSchedule.Shift.DAY).exclude(status=RouteSchedule.Status.CANCELLED)
+        if am.exclude(status=RouteSchedule.Status.COMPLETED, execution__ended_at__isnull=False).exists():
+            raise ValidationError("Cierre y sincronice el turno AM antes de iniciar el turno PM.")
     chosen_product = product_for(plan.collection_type)
     if not chosen_product:
         raise ValidationError("El producto de la programación no está activo.")

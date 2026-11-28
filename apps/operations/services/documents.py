@@ -53,7 +53,9 @@ def create_receipt(*, user, request=None, external_id=None, **validated_data) ->
     if not product.active:
         raise ValidationError("El producto está inactivo.")
     if not producer.products.filter(pk=product.pk).exists() and not (product.code == "leche" and not producer.product_prices.exists()):
-        raise ValidationError("El proveedor no tiene habilitado este producto.")
+        missing_product = True
+    else:
+        missing_product = False
     price, adjustments = terms_at(producer, product, validated_data["collected_at"])
     validated_data["unit_price"], validated_data["adjustments"] = price, adjustments
     require_trip = not user.is_superuser and (user.role == "DRIVER" or (user.role == "COLLECTOR" and validated_data.get("source") == MilkReceipt.Source.MOBILE))
@@ -72,7 +74,7 @@ def create_receipt(*, user, request=None, external_id=None, **validated_data) ->
             raise ValidationError("Abra un recorrido con este vehículo o revise la hora capturada: no hay un recorrido que cubra la fecha de recolección.")
         if trip:
             if require_trip and trip.schedule_id:
-                if product.pk != trip.product_id or not trip.schedule.producers.filter(pk=producer.pk).exists():
+                if product.family != trip.schedule.collection_type or not trip.schedule.producers.filter(pk=producer.pk).exists():
                     raise ValidationError("Solo puede registrar el producto y los productores de la programación de este recorrido.")
                 validated_data["collection_shift"] = trip.schedule.shift
             elif require_trip:
@@ -83,10 +85,15 @@ def create_receipt(*, user, request=None, external_id=None, **validated_data) ->
                     raise ValidationError("El productor no está asignado a este conductor.")
             if hasattr(trip, "weighbridge_record") and trip.weighbridge_record.status == "VALIDATED":
                 raise ValidationError("Laboratorio ya validó la báscula de este recorrido. Solicite habilitar una corrección antes de sincronizar nuevos recibidos.")
-            if validated_data.get("route") and validated_data["route"].pk != trip.route_id:
-                raise ValidationError("La ruta del recibido debe coincidir con el recorrido abierto.")
+            scheduled_route = trip.schedule.producer_routes.get(str(producer.pk)) if trip.schedule_id else None
+            actual_route = next((route for route in trip.schedule.scheduled_routes if str(route.pk) == scheduled_route), trip.route) if trip.schedule_id else trip.route
+            if validated_data.get("route") and validated_data["route"].pk != actual_route.pk:
+                raise ValidationError("La ruta del recibido debe coincidir con la ruta programada para este productor.")
             validated_data["trip"] = trip
-            validated_data["route"] = trip.route
+            validated_data["route"] = actual_route
+    trip = validated_data.get("trip")
+    if missing_product and not (product.family == "WHEY" and trip and trip.schedule_id and trip.schedule.collection_type == "WHEY" and trip.schedule.producers.filter(pk=producer.pk).exists()):
+        raise ValidationError("El proveedor no tiene habilitado este producto fuera de una programación de suero.")
     if not validated_data.get("route") and validated_data.get("vehicle"):
         validated_data["route"] = validated_data["vehicle"].route
     receipt = MilkReceipt(
@@ -99,7 +106,7 @@ def create_receipt(*, user, request=None, external_id=None, **validated_data) ->
     )
     receipt.full_clean()
     receipt.save()
-    if receipt.trip_id and MilkReceipt.objects.filter(trip=receipt.trip, producer=receipt.producer, product=product, status="CONFIRMED").count() > 1:
+    if product.family != "WHEY" and receipt.trip_id and MilkReceipt.objects.filter(trip=receipt.trip, producer=receipt.producer, product=product, status="CONFIRMED").count() > 1:
         enqueue_notification(key=f"duplicate:{receipt.trip_id}:{receipt.producer_id}:{product.pk}", subject="UBALAC · Alerta de recibidos repetidos", body=f"Revise en la web los recibidos de {producer.name}, producto {product.name}, recorrido {receipt.trip_id}. Los registros permanecen en historial.")
     record_event(
         actor=user,

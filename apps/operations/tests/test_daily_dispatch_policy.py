@@ -105,7 +105,7 @@ class DailyDispatchTests(TestCase):
         self.assertEqual(plan.status, "COMPLETED")
         self.assertEqual(self.api.post(endpoint, self.payload(plan)).status_code, 400)
 
-    def test_same_route_uses_two_linked_trucks_but_crossing_plate_fails(self):
+    def test_same_route_accepts_two_trucks_independently_of_master_relationship(self):
         second = Producer.objects.create(name="Productor segundo", fiscal_category="SMALL")
         self.client.force_login(self.admin)
         endpoint = reverse("operations:schedule_create")
@@ -116,12 +116,13 @@ class DailyDispatchTests(TestCase):
 
         response = self.client.post(endpoint, {"date": self.today.isoformat(),
             "assignments": json.dumps([row(self.driver, self.other_vehicle, self.producer)])})
-        self.assertContains(response, "placa debe estar vinculada")
-        self.assertFalse(RouteSchedule.objects.exists())
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(RouteSchedule.objects.get().vehicle_id, self.other_vehicle.pk)
+        RouteSchedule.objects.all().update(status="CANCELLED")
         response = self.client.post(endpoint, {"date": self.today.isoformat(),
             "assignments": json.dumps([row(self.driver, self.vehicle, self.producer), row(self.other, self.other_vehicle, second)])})
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(RouteSchedule.objects.filter(route=self.route).count(), 2)
+        self.assertEqual(RouteSchedule.objects.filter(route=self.route, status="PLANNED").count(), 2)
 
 
 class ModulePermissionsTests(TestCase):
