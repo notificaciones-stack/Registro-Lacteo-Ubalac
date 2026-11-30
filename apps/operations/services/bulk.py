@@ -5,6 +5,7 @@ import io
 import unicodedata
 from datetime import datetime, time
 from decimal import Decimal, InvalidOperation
+from uuid import UUID
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
@@ -23,11 +24,13 @@ from .documents import create_receipt
 
 
 SHEETS = {"routes": "Vehículos", "producers": "Productores", "vehicles": "Vehículos", "receipts": "Recolecciones"}
+PRICE_SHEET = "Precios"
 HEADERS = {
     "routes": ["Ruta", "Descripción", "Estado"],
     "producers": ["Tipo de documento", "Número de documento / NIT", "Nombre / Razón social", "Nombre de la finca", "Teléfono de contacto", "Municipio", "VEREDA", "Observaciones", "Estado", "Clasificación", "Productos (códigos separados por |)", "Retenciones (nombres separados por |)", "ID proveedor", "Usuario conductor asignado", "Ruta asignada", "Placa asignada"],
     "vehicles": ["Nombre / Placa del vehículo", "Ruta", "Nombre del conductor", "Documento del conductor", "Teléfono del conductor", "Capacidad del tanque (litros)", "Observaciones", "Usuario conductor", "Nombre del vehículo", "Estado"],
     "receipts": ["RUTA", "ID / No. de recolección", "Productor", "Vehículo / Placa", "Fecha", "Hora", "Litros recogidos", "Estado de recepción", "Soporte", "Medio de pago", "Comprobante / No. soporte", "Observaciones", "Conductor del recorrido", "Producto", "Precio histórico COP/L"],
+    "prices": ["ID proveedor", "Código producto", "Precio base actual COP/L", "Precio nuevo COP/L", "Proveedor", "Documento", "Producto", "Precio aplicado hoy COP/L", "Vigencia temporal hasta", "Retenciones e impuestos aplicados"],
 }
 
 
@@ -83,6 +86,21 @@ def xlsx_error(number, error, index):
 
 def parse_row(kind, data):
     get = lambda index: data.get(norm(HEADERS[kind][index]), "")
+    if kind == "prices":
+        if not cell(get(3)):
+            return None
+        try:
+            producer = UUID(cell(get(0)))
+        except ValueError:
+            raise ValueError("ID proveedor inválido. Use el ID de la plantilla.") from None
+        code = required(get(1), "el código de producto")
+        price = ProducerProduct._meta.get_field("unit_price")
+        try:
+            previous = price.clean(cell(get(2)).replace(",", ".") or None, None)
+            new = price.clean(cell(get(3)).replace(",", "."), None)
+        except ValidationError as exc:
+            raise ValueError("Precio inválido. Use un número sin separador de miles, mayor o igual a cero y con hasta dos decimales.") from exc
+        return {"producer": producer, "product": code, "previous": previous, "new": new}
     if kind == "routes":
         return with_active({"name": required(get(0), "la ruta").upper(), "description": cell(get(1))}, get(2))
     if kind == "producers":
@@ -145,7 +163,9 @@ def read_rows(upload, kind):
     except Exception:
         raise ValueError("No se pudo leer el archivo Excel.") from None
     try:
-        sheet_name = "Rutas" if kind == "routes" and "Rutas" in book.sheetnames else SHEETS[kind]
+        sheet_name = PRICE_SHEET if kind == "prices" else SHEETS[kind]
+        if kind == "routes" and "Rutas" in book.sheetnames:
+            sheet_name = "Rutas"
         if sheet_name not in book.sheetnames:
             raise ValueError(f"Falta la hoja «{sheet_name}».")
         sheet = book[sheet_name]
@@ -156,11 +176,11 @@ def read_rows(upload, kind):
         index = {}
         for position, value in enumerate(headers):
             key = norm(value)
-            if key and key in index and kind == "producers":
-                raise ValueError(f"Productores · fila 1 · columna {get_column_letter(position + 1)}: encabezado duplicado ({value}).")
+            if key and key in index and kind in {"producers", "prices"}:
+                raise ValueError(f"{sheet_name} · fila 1 · columna {get_column_letter(position + 1)}: encabezado duplicado ({value}).")
             if key:
                 index[key] = position
-        needed = HEADERS[kind][:1] if kind == "routes" else HEADERS[kind][:8] if kind == "producers" else HEADERS[kind][:7] if kind == "vehicles" else HEADERS[kind][:12]
+        needed = HEADERS[kind][:{"routes": 1, "producers": 8, "vehicles": 7, "receipts": 12, "prices": 4}[kind]]
         missing = [h for h in needed if norm(h) not in index]
         if missing:
             raise ValueError("Faltan columnas: " + ", ".join(missing))
@@ -168,7 +188,7 @@ def read_rows(upload, kind):
         errors = []
         seen = {}
         for number, values in enumerate(rows, 2):
-            if number > 5002:
+            if number > 5001:
                 raise ValueError("Máximo 5000 filas por importación.")
             if not any(cell(v) for v in values):
                 continue
@@ -179,6 +199,15 @@ def read_rows(upload, kind):
                     continue
             try:
                 parsed = parse_row(kind, raw)
+                if parsed is None:
+                    continue
+                if kind == "prices":
+                    key = (parsed["producer"], parsed["product"])
+                    if key in seen:
+                        raise ValueError(f"Proveedor y producto repetidos; primera aparición en fila {seen[key]}.")
+                    seen[key] = number
+                    data_rows.append((number, parsed))
+                    continue
                 if kind == "receipts":
                     code = cell(raw.get(norm("Producto"))) or "leche"
                     product = CollectionProduct.objects.filter(code__iexact=code, active=True).first()
@@ -214,7 +243,7 @@ def read_rows(upload, kind):
                 data_rows.append((number, parsed))
             except ValueError as exc:
                 errors.append(xlsx_error(number, exc, index) if kind == "producers" else f"Fila {number}: {exc}")
-        if not data_rows and not errors:
+        if not data_rows and not errors and kind != "prices":
             errors.append("No hay filas para importar.")
         return data_rows, errors
     finally:

@@ -13,13 +13,19 @@ from .bulk import make_sheet, workbook_response
 
 
 def adjustments_for(producer):
+    parameters = getattr(producer, "active_price_adjustments", None)
+    if parameters is None:
+        parameters = producer.deductions.filter(active=True).order_by("pk")
     return [{"id": str(p.pk), "name": p.name, "kind": p.kind, "rate": str(p.rate)}
-            for p in producer.deductions.filter(active=True).order_by("pk")]
+            for p in parameters]
 
 
 def current_price(producer_id, product_id, stamp):
-    date = timezone.localtime(stamp).date()
-    return PeriodPrice.objects.filter(producer_id=producer_id, product_id=product_id, start__lte=date, end__gte=date).order_by("-exceptional", "-created_at").first()
+    return period_prices_on(timezone.localtime(stamp).date()).filter(producer_id=producer_id, product_id=product_id).first()
+
+
+def period_prices_on(day):
+    return PeriodPrice.objects.filter(start__lte=day, end__gte=day).order_by("-exceptional", "-created_at", "-pk")
 
 
 @transaction.atomic

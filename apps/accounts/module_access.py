@@ -39,7 +39,7 @@ MODULES = {
     "fatigue": Module("Fatiga al cierre", "fleet:fatigue", "fatigue", STAFF | DRIVERS | {"ACCOUNTING", "LABORATORY", "SST"}, STAFF | DRIVERS),
     "fuel": Module("Tanqueo vehicular", "fleet:fuel", "fuel", STAFF | DRIVERS | {"ACCOUNTING", "LABORATORY"}, STAFF | DRIVERS),
     "producers": Module("Productores", "operations:producer_list", "producers", None, STAFF),
-    "statements": Module("Liquidaciones", "operations:finance_periods", "reports", STAFF | {"ACCOUNTING", "VIEWER"}, {"ADMIN"}),
+    "statements": Module("Liquidaciones", "operations:current_prices", "reports", STAFF | {"ACCOUNTING", "VIEWER"}, {"ADMIN"}),
     "producer_requests": Module("Solicitudes de productores", "operations:producer_requests", "producers", STAFF | DRIVERS | {"ACCOUNTING"}, STAFF | DRIVERS | {"ACCOUNTING"}),
     "routes": Module("Rutas", "operations:route_list", "routes", None, STAFF),
     "vehicles": Module("Vehículos", "operations:vehicle_list", "vehicles", None, STAFF),
@@ -73,7 +73,8 @@ register("operations", "duplicates", "duplicate_alerts", "duplicate_review dupli
 register("operations", "weighbridge", "weighbridge_list weighbridge_record", "weighbridge_validate weighbridge_reopen")
 register("operations", "inspections", "inspection_list", "inspection_create")
 register("operations", "producers", "producer_list", "producer_create producer_update producer_toggle")
-register("operations", "statements", "producer_statement finance_periods finance_period")
+register("operations", "statements", "producer_statement finance_periods finance_period current_prices price_changes price_batch",
+         "edit_price import_prices")
 register("operations", "producer_requests", "producer_requests producer_request_detail")
 register("operations", "inspections", "inspection_excel")
 register("operations", "trips", "", "trip_arrival")

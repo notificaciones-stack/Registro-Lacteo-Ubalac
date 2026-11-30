@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% load l10n %}
 {% block title %}Informes · UBALAC{% endblock %}
-{% block content %}{% if module_access.statements != "HIDDEN" %}<p><a class="button button-secondary" href="{% url 'operations:finance_periods' %}">Vigencias y cierres</a></p>{% endif %}
+{% block content %}{% if module_access.statements != "HIDDEN" %}<p><a class="button button-secondary" href="{% url 'operations:current_prices' %}">Precios y cierres</a></p>{% endif %}
 <div class="page-header">
   <div class="module-title">{% include "includes/module_icon.html" with icon="reports" tone="blue" %}<div><span class="eyebrow">ANÁLISIS OPERATIVO</span><h1>Informes de recolección</h1><p>Los recorridos validados usan litros reales de báscula; los pendientes conservan el dato operativo.</p></div></div>
   {% if not form.errors %}<a class="button button-primary" href="{% url 'dashboard:report_export' %}{% if query_string %}?{{ query_string }}{% endif %}">Descargar informe Excel</a>{% endif %}

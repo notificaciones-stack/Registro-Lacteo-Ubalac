@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% load currency %}
+{% block title %}Cambios de precios · UBALAC{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div><h1>{% if batch %}Precios base actualizados{% else %}Historial de precios base{% endif %}</h1></div>
+  <div class="page-actions">
+    {% if batch %}<a class="button button-secondary" href="{% url 'operations:price_changes' %}">Ver todo el historial</a>{% endif %}
+    <a class="button button-secondary" href="{% url 'operations:current_prices' %}">Volver a precios vigentes</a>
+  </div>
+</div>
+<section class="panel">
+  {% if batch %}<p>{{ page_obj.paginator.count }} cambios en este lote.</p>{% endif %}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Proveedor</th><th>Producto</th><th>Anterior (COP/L)</th><th>Nuevo (COP/L)</th><th>Fecha y usuario</th><th>Origen y motivo</th></tr></thead>
+      <tbody>
+        {% for event in page_obj %}
+          <tr>
+            <td>{{ event.changes.producer }}</td><td>{{ event.changes.product }}</td>
+            <td>{{ event.changes.previous|cop }}</td><td><strong>{{ event.changes.new|cop }}</strong></td>
+            <td>{{ event.created_at|date:"d/m/Y H:i" }} · {{ event.actor|default:"—" }}</td>
+            <td>{% if batch %}{{ event.changes.source }}{% else %}<a href="{% url 'operations:price_batch' event.changes.price_batch %}">{{ event.changes.source }}</a>{% endif %}<div>{{ event.changes.reason }}</div></td>
+          </tr>
+        {% empty %}<tr><td colspan="6">No hay cambios registrados.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include "operations/includes/price_pagination.html" %}
+</section>
+{% endblock %}

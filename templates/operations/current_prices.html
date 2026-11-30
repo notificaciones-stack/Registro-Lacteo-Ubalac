@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% load currency %}
+{% block title %}Precios vigentes · UBALAC{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div><h1>Precios vigentes</h1><p>Precios de compra por litro al {{ day|date:"d/m/Y" }}.</p></div>
+  <div class="page-actions">
+    <a class="button button-secondary" href="{% url 'operations:price_changes' %}">Historial de cambios</a>
+    <a class="button button-secondary" href="{% url 'operations:finance_periods' %}">Periodos y cierres</a>
+  </div>
+</div>
+<section class="panel">
+  <form method="get" class="search-bar">
+    <label class="sr-only" for="price-query">Buscar proveedor</label>
+    <input id="price-query" name="q" value="{{ query }}" placeholder="Nombre, documento o finca">
+    <label class="sr-only" for="price-product">Producto</label>
+    <select id="price-product" name="product">
+      <option value="">Todos los productos</option>
+      {% for product in products %}<option value="{{ product.code }}"{% if selected_product == product.code %} selected{% endif %}>{{ product.name }}</option>{% endfor %}
+    </select>
+    <button class="button button-secondary" type="submit">Filtrar</button>
+  </form>
+  <div class="actions">
+    <a class="button button-secondary" href="{% querystring export='xlsx' page=None %}">Descargar Excel</a>
+    {% if may_edit %}<a class="button button-primary" href="{% url 'operations:import_prices' %}">Cargar precios por Excel</a>{% endif %}
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Proveedor</th><th>Producto</th><th>Precio base (COP/L)</th><th>Precio aplicado hoy (COP/L)</th><th>Retenciones e impuestos</th>{% if may_edit %}<th>Acción</th>{% endif %}</tr></thead>
+      <tbody>
+        {% for row in prices %}
+          <tr>
+            <td><strong>{{ row.producer.name }}</strong>{% if row.producer.document_number %}<div>{{ row.producer.document_number }}</div>{% endif %}</td>
+            <td>{{ row.product.name }}</td>
+            <td>{{ row.unit_price|cop }}</td>
+            <td>{{ row.applied_price|cop }}{% if row.override %}<div><a href="{% url 'operations:finance_period' row.override.period_id %}">Vigencia temporal hasta el {{ row.override.end|date:"d/m/Y" }}</a></div>{% endif %}</td>
+            <td>{% for adjustment in row.applied_adjustments %}<div>{{ adjustment.name }} · {{ adjustment.rate|floatformat:"-4" }} %</div>{% empty %}—{% endfor %}</td>
+            {% if may_edit %}<td><a href="{% url 'operations:edit_price' row.pk %}">Editar precio</a></td>{% endif %}
+          </tr>
+        {% empty %}
+          <tr><td colspan="{% if may_edit %}6{% else %}5{% endif %}">No hay precios para estos filtros.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include "operations/includes/price_pagination.html" %}
+</section>
+{% endblock %}

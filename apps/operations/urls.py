@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import business_views as business, schedule_views, views
+from . import business_views as business, price_views, schedule_views, views
 from . import extended_views as extra
 
 
@@ -11,6 +11,11 @@ urlpatterns = [
     path("productores/solicitudes/<uuid:pk>/", business.producer_requests, name="producer_request_detail"),
     path("precios/periodos/", business.finance_periods, name="finance_periods"),
     path("precios/periodos/<uuid:pk>/", business.finance_periods, name="finance_period"),
+    path("precios/vigentes/", price_views.current_prices, name="current_prices"),
+    path("precios/vigentes/<uuid:pk>/editar/", price_views.edit_price, name="edit_price"),
+    path("precios/vigentes/importar/", price_views.import_prices, name="import_prices"),
+    path("precios/vigentes/cambios/", price_views.price_changes, name="price_changes"),
+    path("precios/vigentes/cambios/<uuid:batch>/", price_views.price_changes, name="price_batch"),
     path("vehiculos/inspecciones/excel/", business.inspections_excel, name="inspection_excel"),
     path("recorridos/<uuid:pk>/llegada/", business.arrival, name="trip_arrival"),
     path("productos/", extra.ProductListView.as_view(), name="product_list"),

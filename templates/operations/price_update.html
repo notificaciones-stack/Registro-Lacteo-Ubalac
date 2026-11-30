@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% load currency %}
+{% block title %}{% if price %}Editar precio{% else %}Cargar precios por Excel{% endif %} · UBALAC{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+  {% if price %}<h1>Editar precio</h1><p>{{ price.producer.name }} · {{ price.product.name }}</p>
+  {% else %}<h1>Cargar precios por Excel</h1>{% endif %}
+  </div>
+</div>
+<section class="panel panel-narrow">
+  {% if price %}
+    <dl><dt>Precio base actual (COP/L)</dt><dd>{{ price.unit_price|cop }}</dd><dt>Precio aplicado hoy (COP/L)</dt><dd>{{ price.applied_price|cop }}</dd></dl>
+    {% if price.override %}<p class="help-text">La <a href="{% url 'operations:finance_period' price.override.period_id %}">vigencia temporal</a> tiene prioridad hasta el {{ price.override.end|date:"d/m/Y" }}. Puede dejar listo el precio base que se aplicará al terminar.</p>{% endif %}
+  {% else %}
+    <p>Descargue la plantilla con los precios actuales y complete «Precio nuevo COP/L» en las filas que quiera actualizar. Conserve el ID del proveedor, el código del producto y el precio base original. Las filas con el precio nuevo vacío se omiten.</p>
+    <p>Si el archivo supera las 5.000 filas de datos, divídalo en varios lotes. Las vigencias temporales conservan su prioridad.</p>
+    <p><a class="button button-secondary" href="{% url 'operations:current_prices' %}?export=xlsx">Descargar plantilla vigente</a></p>
+  {% endif %}
+  {% if errors %}<div class="form-errors" role="alert"><strong>No se aplicaron cambios. Revise estas filas:</strong><ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul></div>{% endif %}
+  <form method="post"{% if not price %} enctype="multipart/form-data"{% endif %}>
+    {% csrf_token %}{{ form.as_p }}
+    <div class="actions">
+      <button class="button button-primary" type="submit">{% if price %}Guardar precio{% else %}Validar y aplicar cambios{% endif %}</button>
+      <a class="button button-secondary" href="{% url 'operations:current_prices' %}">Volver a precios</a>
+    </div>
+  </form>
+</section>
+{% endblock %}
