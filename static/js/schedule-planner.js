@@ -22,25 +22,14 @@
   const selected = (row, name) => row.el.querySelector('[data-field="' + name + '"]').value;
   const occupied = row => (bookedDate === date.value ? booked : []).filter(item => item.shift === selected(row, 'shift'));
   function render(row) {
-    const parent = row.el.querySelector('[data-producer-options]');
-    const text = row.el.querySelector('[data-producer-search]').value.toLowerCase();
-    const blocked = occupied(row).filter(item => item.collection_type === selected(row, 'collection_type'));
-    const eligible = catalog.producers.filter(p => p.products.includes(selected(row, 'collection_type')) &&
+    const product = selected(row, 'collection_type');
+    const blocked = new Set(occupied(row).filter(item => item.collection_type === product).flatMap(item => item.producers));
+    const eligible = catalog.producers.filter(p => p.products.includes(product) &&
       (row.routes.has(p.route) || (!p.route && row.routes.size === 1)) &&
-      !blocked.some(item => item.producers.includes(p.id)));
+      !blocked.has(p.id));
     const allowed = new Set(eligible.map(p => p.id));
     row.producers = new Set([...row.producers].filter(id => allowed.has(id)));
-    parent.replaceChildren(...eligible.filter(p => p.label.toLowerCase().includes(text) || row.producers.has(p.id)).slice(0, 500)
-      .map(p => mkCheck(p.label, p.id, row.producers.has(p.id), checked => {
-        if (checked) row.producers.add(p.id); else row.producers.delete(p.id);
-        caption();
-      })));
-    function caption() {
-      row.el.querySelector('[data-producer-caption]').textContent = row.routes.size
-        ? row.producers.size + ' seleccionados · ' + eligible.length + ' disponibles'
-        : 'Seleccione al menos una ruta para ver sus productores.';
-    }
-    caption();
+    row.updateProducers(eligible, row.producers, row.routes.size > 0);
     for (const name of ['driver', 'vehicle']) {
       const select = row.el.querySelector('[data-field="' + name + '"]');
       for (const option of select.options) option.disabled = occupied(row).some(item => item[name] === option.value);
@@ -50,6 +39,9 @@
     if (active.length >= catalog.limits.assignments) return;
     const el = template.content.firstElementChild.cloneNode(true);
     const row = {el, routes: new Set(initial.routes || (initial.route ? [initial.route] : [])), producers: new Set(initial.producers || [])};
+    row.updateProducers = window.createScheduleProducerPicker(el.querySelector('[data-producer-picker]'), {
+      limit: catalog.limits.producers,
+    });
     for (const [name, items] of [['driver', catalog.drivers], ['vehicle', catalog.vehicles]]) {
       const select = el.querySelector('[data-field="' + name + '"]');
       select.replaceChildren(new Option('Seleccione…', ''), ...items.map(item => new Option(item.label, item.id)));
@@ -65,7 +57,6 @@
       render(row);
     })));
     el.querySelector('[data-notes]').value = initial.notes || '';
-    el.querySelector('[data-producer-search]').addEventListener('input', () => render(row));
     el.querySelector('[data-remove]').addEventListener('click', () => {
       active.splice(active.indexOf(row), 1);
       el.remove();

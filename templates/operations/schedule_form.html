@@ -1,14 +1,27 @@
 {% extends "base.html" %}
 {% load static %}
 {% block title %}Programación · UBALAC{% endblock %}
-{% block extra_head %}<script src="{% static 'js/schedule-edit-routes.js' %}" defer></script>{% endblock %}
+{% block extra_head %}
+  <link rel="stylesheet" href="{% static 'css/schedule-planner.css' %}">
+  <script src="{% static 'js/schedule-producer-picker.js' %}" defer></script>
+  <script src="{% static 'js/schedule-edit-routes.js' %}" defer></script>
+{% endblock %}
 {% block content %}
 <div class="page-header"><div><span class="eyebrow">PROGRAMACIÓN OPERATIVA</span><h1>Modificar programación</h1><p>Los cambios conservan una versión histórica con usuario, fecha y motivo.</p></div></div>
 <section class="panel panel-narrow">
   <form id="schedule-edit" method="post" novalidate>
     {% csrf_token %}{{ form.non_field_errors }}
     {% for field in form %}
+      {% if field.name == "producers" %}
+        <fieldset class="planner-producers">
+          <legend>{{ field.label }}{% if field.field.required %} *{% endif %}</legend>
+          <div data-producer-source>{{ field }}</div>
+          {% include "operations/includes/schedule_producer_picker.html" %}
+          {{ field.errors }}
+        </fieldset>
+      {% else %}
       <div class="field"{% if field.name == "override_reason" %} data-edit-reason-field{% endif %}><label for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %} *{% endif %}</label>{{ field }}{% if field.help_text %}<div class="help-text">{{ field.help_text }}</div>{% endif %}{{ field.errors }}</div>
+      {% endif %}
     {% endfor %}
     <div class="actions"><a class="button button-secondary" href="{% url 'operations:schedule_list' %}">Cancelar</a><button class="button button-primary" type="submit">Guardar programación</button></div>
   </form>

@@ -3,6 +3,7 @@
 {% block title %}Planificar turnos · UBALAC{% endblock %}
 {% block extra_head %}
   <link rel="stylesheet" href="{% static 'css/schedule-planner.css' %}">
+  <script src="{% static 'js/schedule-producer-picker.js' %}" defer></script>
   <script src="{% static 'js/schedule-planner.js' %}" defer></script>
 {% endblock %}
 {% block content %}
@@ -84,12 +85,7 @@
     </div>
     <fieldset class="planner-producers">
       <legend>Productores</legend>
-      <div class="planner-picked" data-selected aria-label="Productores seleccionados"></div>
-      <div class="planner-producer-tools">
-        <input type="search" data-producer-search placeholder="Buscar productor, finca o vereda…" aria-label="Buscar productor, finca o vereda" autocomplete="off">
-      </div>
-      <p class="help-text" data-producer-caption></p>
-      <div class="planner-options" data-producer-options></div>
+      {% include "operations/includes/schedule_producer_picker.html" %}
     </fieldset>
     <details class="planner-notes" data-notes-details>
       <summary>Observaciones</summary>
