@@ -1,78 +1,46 @@
 {% extends "base.html" %}
+{% load static %}
+{% block title %}{% if collection %}Recolecciones fuera de programación{% else %}Altas de productores{% endif %} · UBALAC{% endblock %}
+{% block extra_head %}
+  <link rel="stylesheet" href="{% static 'css/producer-requests.css' %}">
+  {% if not item %}<script src="{% static 'js/producer-request-filters.js' %}" defer></script>{% endif %}
+{% endblock %}
 {% block content %}
 <div class="page-header">
-  <div><h1>Solicitudes de productores</h1><p>Revise las solicitudes de alta y las recolecciones fuera de programación enviadas desde el móvil.</p></div>
-  <a class="button button-secondary" href="{% url 'operations:producer_list' %}">Ver productores</a>
+  <div class="module-title">
+    {% include "includes/module_icon.html" with icon="producers" tone="green" %}
+    <div><h1>Solicitudes de productores</h1><p>Consulte las altas de productores y las recolecciones que requieren revisión.</p></div>
+  </div>
+  <div class="page-actions"><a class="button button-secondary" href="{% url 'operations:producer_list' %}">Ver productores</a></div>
 </div>
 
+{% url 'operations:producer_requests' as requests_url %}
+<nav class="request-sections" aria-label="Tipo de solicitud">
+  <a class="request-section" href="{{ requests_url }}?kind=NEW_PRODUCER"{% if not collection %} aria-current="true"{% endif %}>
+    {% include "includes/module_icon.html" with icon="producers" tone="green" %}
+    <span><strong>Altas de productores</strong><small>Creación o vinculación de fichas del maestro</small></span>
+  </a>
+  <a class="request-section" href="{{ requests_url }}?kind=OUTSIDE_ROUTE"{% if collection %} aria-current="true"{% endif %}>
+    {% include "includes/module_icon.html" with icon="trips" tone="blue" %}
+    <span><strong>Recolecciones fuera de programación</strong><small>Capturas de productores existentes fuera del turno</small></span>
+  </a>
+</nav>
+
 {% if item %}
-  <section class="panel">
-    <h2>{{ item.name }}</h2>
-    <p>{{ item.get_review_status_display }} · {{ item.requested_by }} · {{ item.created_at|date:"d/m/Y H:i" }}</p>
-    {% if incident %}
-      <h3>Recolección fuera de programación</h3>
-      <dl>
-        <dt>Ruta del recorrido</dt><dd>{{ incident.trip.route }}</dd>
-        <dt>Ruta asignada al productor al capturar</dt><dd>{{ incident.producer_route|default_if_none:"Sin ruta asignada" }}</dd>
-        <dt>Placa</dt><dd>{{ incident.trip.vehicle.plate }}</dd>
-        <dt>Fecha de captura</dt><dd>{{ incident.collected_at|date:"d/m/Y H:i" }}</dd>
-        <dt>Producto y litros</dt><dd>{{ incident.product }} · {{ incident.liters }} L</dd>
-        {% if incident.observations %}<dt>Observaciones</dt><dd>{{ incident.observations }}</dd>{% endif %}
-        {% if incident.support_type or incident.payment_method or incident.support_number %}
-          <dt>Soporte y pago</dt><dd>{{ incident.support_type }} {{ incident.support_number }} {{ incident.payment_method }}</dd>
-        {% endif %}
-        {% if incident.receipt_id %}
-          <dt>Recibido confirmado</dt><dd><a href="{% url 'operations:receipt_detail' incident.receipt_id %}">{{ incident.receipt.internal_number }}</a></dd>
-        {% endif %}
-      </dl>
-      {% if item.review_status == "PENDING" or item.review_status == "NEEDS_INFO" %}
-        <p>Al aprobar se genera el recibido con los datos de esta captura.</p>
-      {% endif %}
-    {% else %}
-      <p>{{ item.get_fiscal_category_display }} · {{ item.get_email_status_display }}</p>
-      <p>{{ item.document_type }} {{ item.document_number }} · {{ item.phone }}</p>
-      <p>{{ item.farm_name }} · {{ item.municipality }} · {{ item.village }}</p>
-      <p>{{ item.requested_products|join:", " }} {{ item.notes }}</p>
-    {% endif %}
-    {% if item.review_reason %}<p>{{ item.review_reason }} · {{ item.reviewed_by|default_if_none:"" }} · {{ item.reviewed_at|date:"d/m/Y H:i" }}</p>{% endif %}
-    {% if form and item.review_status != "APPROVED" and item.review_status != "REJECTED" %}
-      <form method="post">{% csrf_token %}{{ form.as_p }}<button class="button button-primary" type="submit">Guardar decisión</button></form>
-    {% endif %}
+  <p class="request-back"><a href="{{ requests_url }}{% querystring kind=selected_kind page=None %}">← Volver al listado</a></p>
+  {% include "operations/includes/producer_request_detail.html" %}
+{% else %}
+  <section class="panel request-inbox">
+    <form method="get" class="filter-bar request-filters" action="{{ requests_url }}" data-request-filters>
+      <input type="hidden" name="kind" value="{{ selected_kind }}">
+      {% for field in filters %}
+        <label>{{ field.label }} {{ field }} {{ field.errors }}</label>
+      {% endfor %}
+      <button class="button button-secondary" type="submit">Filtrar</button>
+      <a href="{{ requests_url }}?kind={{ selected_kind }}">Limpiar</a>
+    </form>
+    {% include "operations/includes/producer_request_results.html" %}
+    <p class="sr-only" data-request-filter-status role="status"></p>
   </section>
 {% endif %}
-
-<section class="panel">
-  <form method="get" class="filter-bar" action="{% url 'operations:producer_requests' %}">
-    <label>Tipo <select name="kind">
-      <option value="">Todas las solicitudes</option>
-      <option value="OUTSIDE_ROUTE"{% if selected_kind == "OUTSIDE_ROUTE" %} selected{% endif %}>Recolección fuera de programación</option>
-      <option value="NEW_PRODUCER"{% if selected_kind == "NEW_PRODUCER" %} selected{% endif %}>Alta de productor</option>
-    </select></label>
-    <label>Estado <select name="status">
-      <option value="">Todos</option>
-      {% for key,label in statuses %}<option value="{{ key }}"{% if selected_status == key %} selected{% endif %}>{{ label }}</option>{% endfor %}
-    </select></label>
-    <button class="button button-secondary" type="submit">Filtrar</button>
-  </form>
-  <div class="table-wrap"><table>
-    <thead><tr><th>Productor</th><th>Tipo</th><th>Solicitó</th><th>Revisión</th><th>Correo</th></tr></thead>
-    <tbody>
-      {% for row in page_obj %}
-        <tr>
-          <td><a href="{% url 'operations:producer_request_detail' row.pk %}">{{ row.name }}</a></td>
-          <td>{% if row.collection_incident %}Fuera de programación{% else %}Alta de productor{% endif %}</td>
-          <td>{{ row.requested_by }} · {{ row.created_at|date:"d/m/Y H:i" }}</td>
-          <td>{{ row.get_review_status_display }}</td><td>{{ row.get_email_status_display }}</td>
-        </tr>
-      {% empty %}<tr><td colspan="5">No hay solicitudes para este filtro.</td></tr>{% endfor %}
-    </tbody>
-  </table></div>
-  {% if page_obj.has_other_pages %}
-    <nav class="pagination" aria-label="Paginación">
-      {% if page_obj.has_previous %}<a href="{% querystring page=page_obj.previous_page_number %}">Anterior</a>{% endif %}
-      <span>Página {{ page_obj.number }} de {{ page_obj.paginator.num_pages }}</span>
-      {% if page_obj.has_next %}<a href="{% querystring page=page_obj.next_page_number %}">Siguiente</a>{% endif %}
-    </nav>
-  {% endif %}
-</section>
 {% endblock %}

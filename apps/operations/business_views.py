@@ -4,6 +4,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from openpyxl import Workbook
@@ -11,7 +12,7 @@ from openpyxl import Workbook
 from apps.accounts.module_access import EDIT, VIEW, access_for
 from apps.auditlog.models import AuditEvent
 from apps.auditlog.services import record_event
-from .models import (CollectionProduct, FinancialClose, PeriodPrice, PricePeriod,
+from .models import (CollectionProduct, FinancialClose, MilkReceipt, PeriodPrice, PricePeriod,
                      Producer, ProducerProduct, ProducerRequest, RouteTrip)
 from .services.bulk import make_sheet, workbook_response
 from .services.collection_incidents import approve_collection_incident
@@ -25,21 +26,84 @@ def require(request, module, level=VIEW):
 
 
 class ResolveProducer(forms.Form):
-    review_status = forms.ChoiceField(label="Decisión", choices=ProducerRequest.Review.choices[1:])
+    review_status = forms.ChoiceField(label="Decisión")
     producer = forms.ModelChoiceField(label="Vincular a un productor existente (opcional)", queryset=Producer.objects.filter(active=True), required=False)
-    reason = forms.CharField(label="Motivo", min_length=8, max_length=1000)
+    reason = forms.CharField(label="Motivo", min_length=8, max_length=1000, widget=forms.Textarea(attrs={"rows": 4}))
 
     def __init__(self, *args, collection=False, **kwargs):
         super().__init__(*args, **kwargs)
+        decisions = ProducerRequest.Review.choices[1:]
         if collection:
             self.fields.pop("producer")
+            decisions = [
+                (ProducerRequest.Review.APPROVED, "Aprobar recolección"),
+                (ProducerRequest.Review.REJECTED, "Anular captura"),
+                (ProducerRequest.Review.NEEDS_INFO, "Dejar por completar"),
+            ]
+        self.fields["review_status"].choices = [("", "Seleccione una decisión"), *decisions]
+
+
+class ProducerRequestFilters(forms.Form):
+    q = forms.CharField(label="Buscar", required=False, max_length=160, widget=forms.TextInput(attrs={
+        "type": "search", "autocomplete": "off",
+    }))
+    status = forms.ChoiceField(label="Estado", required=False, widget=forms.Select(attrs={"data-search-managed": ""}))
+    date = forms.DateField(label="Fecha", required=False, input_formats=["%Y-%m-%d"],
+                           widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}))
+    product = forms.ModelChoiceField(label="Producto", queryset=CollectionProduct.objects.all(), required=False,
+                                     empty_label="Todos los productos")
+
+    def __init__(self, *args, collection=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.collection = collection
+        states = ProducerRequest.Review.choices
+        if collection:
+            states = [(value, "Captura anulada" if value == ProducerRequest.Review.REJECTED else label)
+                      for value, label in states]
+            states.append((MilkReceipt.Status.VOIDED, "Recibido anulado"))
+            placeholder = "Productor, conductor, ruta o placa"
+            self.fields["date"].label = "Fecha de captura"
+        else:
+            placeholder = "Nombre, documento o finca"
+            self.fields.pop("product")
+        self.fields["q"].widget.attrs["placeholder"] = placeholder
+        self.fields["status"].choices = [("", "Todos los estados"), *states]
+
+    def apply(self, rows):
+        if not self.is_valid():
+            return rows.none()
+        data = self.cleaned_data
+        if data["status"] == MilkReceipt.Status.VOIDED:
+            rows = rows.filter(collection_incident__receipt__status=MilkReceipt.Status.VOIDED)
+        elif data["status"]:
+            rows = rows.filter(review_status=data["status"])
+            if self.collection and data["status"] == ProducerRequest.Review.APPROVED:
+                rows = rows.exclude(collection_incident__receipt__status=MilkReceipt.Status.VOIDED)
+        if data["date"]:
+            lookup = "collection_incident__collected_at__date" if self.collection else "created_at__date"
+            rows = rows.filter(**{lookup: data["date"]})
+        if data.get("product"):
+            rows = rows.filter(collection_incident__product=data["product"])
+        for term in data["q"].split():
+            match = Q(name__icontains=term) | Q(document_number__icontains=term) | Q(farm_name__icontains=term)
+            if self.collection:
+                match |= (Q(requested_by__first_name__icontains=term) | Q(requested_by__last_name__icontains=term)
+                          | Q(requested_by__username__icontains=term) | Q(collection_incident__trip__route__name__icontains=term)
+                          | Q(collection_incident__producer_route__name__icontains=term)
+                          | Q(collection_incident__trip__vehicle__plate__icontains=term))
+            rows = rows.filter(match)
+        return rows
 
 
 @login_required
 def producer_requests(request, pk=None):
     require(request, "producer_requests")
     may_review = access_for(request.user).allows("producer_requests", EDIT) and request.user.role not in {"DRIVER", "COLLECTOR"}
-    rows = ProducerRequest.objects.select_related("requested_by", "resolved_producer", "reviewed_by", "collection_incident").order_by("-created_at", "-pk")
+    rows = ProducerRequest.objects.select_related(
+        "requested_by", "resolved_producer", "reviewed_by", "collection_incident__trip__route",
+        "collection_incident__trip__vehicle", "collection_incident__producer_route", "collection_incident__product",
+        "collection_incident__receipt",
+    ).order_by("-created_at", "-pk")
     if request.user.role in {"DRIVER", "COLLECTOR"} and not request.user.is_superuser:
         rows = rows.filter(requested_by=request.user)
     item = get_object_or_404(rows, pk=pk) if pk else None
@@ -93,16 +157,16 @@ def producer_requests(request, pk=None):
                 text = ("Ya existe un recibido con este identificador. Revise la captura."
                         if incident else "Hay un documento que ya está registrado. Vincule al productor existente.")
                 form.add_error(None, text)
-    selected = request.GET.get("status")
-    if selected in ProducerRequest.Review.values:
-        rows = rows.filter(review_status=selected)
-    kind = request.GET.get("kind")
-    if kind in {"NEW_PRODUCER", "OUTSIDE_ROUTE"}:
-        rows = rows.filter(collection_incident__isnull=kind == "NEW_PRODUCER")
-    page = Paginator(rows, 30).get_page(request.GET.get("page"))
+    collection = bool(incident) if item else request.GET.get("kind") == "OUTSIDE_ROUTE"
+    kind = "OUTSIDE_ROUTE" if collection else "NEW_PRODUCER"
+    filters = ProducerRequestFilters(request.GET, collection=collection)
+    page = None
+    if item is None:
+        rows = filters.apply(rows.filter(collection_incident__isnull=not collection))
+        page = Paginator(rows, 30).get_page(request.GET.get("page"))
     return render(request, "operations/business_requests.html", {
         "page_obj": page, "item": item, "incident": incident, "form": form,
-        "statuses": ProducerRequest.Review.choices, "selected_status": selected, "selected_kind": kind,
+        "filters": filters, "selected_kind": kind, "collection": collection, "may_review": may_review,
     })
 
 

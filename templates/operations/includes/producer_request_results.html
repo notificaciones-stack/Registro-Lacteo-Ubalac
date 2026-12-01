@@ -1,0 +1,50 @@
+<div data-request-results>
+  <div class="panel-header request-results-head">
+    <h2>{% if collection %}Recolecciones fuera de programación{% else %}Altas de productores{% endif %}</h2>
+    <span data-request-count>{{ page_obj.paginator.count }} {{ page_obj.paginator.count|pluralize:"solicitud,solicitudes" }}</span>
+  </div>
+  {% if page_obj.object_list %}
+    <div class="table-wrap request-table-wrap">
+      <table class="request-table">
+        <thead><tr>
+          <th scope="col">Productor</th>
+          {% if collection %}
+            <th scope="col">Conductor y placa</th><th scope="col">Rutas</th><th scope="col">Producto y litros</th>
+          {% else %}
+            <th scope="col">Clasificación</th><th scope="col">Solicitante</th><th scope="col">Correo</th>
+          {% endif %}
+          <th scope="col">Estado</th><th scope="col"><span class="sr-only">Acción</span></th>
+        </tr></thead>
+        <tbody>
+          {% for row in page_obj %}
+            <tr>
+              <td><strong>{{ row.name }}</strong><small>{{ row.farm_name|default:row.document_number }}</small></td>
+              {% if collection %}
+                {% with capture=row.collection_incident %}
+                  <td>{{ row.requested_by.get_full_name|default:row.requested_by.username }}<small>{{ capture.trip.vehicle.plate }} · {{ capture.collected_at|date:"d/m/Y H:i" }}</small></td>
+                  <td>{{ capture.trip.route.name }}<small>Del productor · {{ capture.producer_route.name|default:"Sin ruta asignada" }}</small></td>
+                  <td>{{ capture.product.name }}<small>{{ capture.liters|floatformat:2 }} L</small></td>
+                {% endwith %}
+              {% else %}
+                <td>{{ row.get_fiscal_category_display }}</td>
+                <td>{{ row.requested_by.get_full_name|default:row.requested_by.username }}<small>{{ row.created_at|date:"d/m/Y H:i" }}</small></td>
+                <td>{{ row.get_email_status_display }}</td>
+              {% endif %}
+              <td>{% include "operations/includes/producer_request_status.html" with row=row %}</td>
+              <td><a class="button button-secondary request-row-action" href="{% url 'operations:producer_request_detail' row.pk %}{% querystring kind=selected_kind page=None %}">{% if may_review and row.review_status == 'PENDING' or may_review and row.review_status == 'NEEDS_INFO' %}Revisar{% else %}Ver detalle{% endif %}</a></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="request-empty">No hay solicitudes para estos filtros.</div>
+  {% endif %}
+  {% if page_obj.has_other_pages %}
+    <nav class="pagination" aria-label="Paginación">
+      {% if page_obj.has_previous %}<a href="{% querystring kind=selected_kind page=page_obj.previous_page_number %}">Anterior</a>{% endif %}
+      <span>Página {{ page_obj.number }} de {{ page_obj.paginator.num_pages }}</span>
+      {% if page_obj.has_next %}<a href="{% querystring kind=selected_kind page=page_obj.next_page_number %}">Siguiente</a>{% endif %}
+    </nav>
+  {% endif %}
+</div>

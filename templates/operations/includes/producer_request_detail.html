@@ -1,0 +1,73 @@
+<div class="request-detail-layout">
+  <section class="panel request-summary" aria-labelledby="request-detail-title">
+    <div class="panel-header request-detail-header">
+      <div>
+        <h2 id="request-detail-title">{{ item.name }}</h2>
+        {% if item.farm_name %}<p>{{ item.farm_name }}</p>{% endif %}
+      </div>
+      {% include "operations/includes/producer_request_status.html" with row=item %}
+    </div>
+    {% if incident %}
+      <dl class="request-facts">
+        <div><dt>Conductor</dt><dd>{{ item.requested_by.get_full_name|default:item.requested_by.username }}</dd></div>
+        <div><dt>Fecha de captura</dt><dd>{{ incident.collected_at|date:"d/m/Y H:i" }}</dd></div>
+        <div><dt>Ruta del recorrido</dt><dd>{{ incident.trip.route.name }}</dd></div>
+        <div><dt>Ruta del productor al capturar</dt><dd>{{ incident.producer_route.name|default:"Sin ruta asignada" }}</dd></div>
+        <div><dt>Placa</dt><dd>{{ incident.trip.vehicle.plate }}</dd></div>
+        <div class="request-fact-highlight"><dt>Volumen recogido · {{ incident.product.name }}</dt><dd>{{ incident.liters|floatformat:2 }} L</dd></div>
+        {% if item.document_number %}<div><dt>Documento del productor</dt><dd>{{ item.get_document_type_display }} {{ item.document_number }}</dd></div>{% endif %}
+        {% if item.municipality %}<div><dt>Municipio</dt><dd>{{ item.municipality }}</dd></div>{% endif %}
+        {% if incident.support_type or incident.support_number %}<div><dt>Soporte</dt><dd>{{ incident.support_type }} {{ incident.support_number }}</dd></div>{% endif %}
+        {% if incident.payment_method %}<div><dt>Medio de pago</dt><dd>{{ incident.payment_method }}</dd></div>{% endif %}
+        {% if incident.observations %}<div class="request-fact-wide"><dt>Observaciones</dt><dd class="request-text">{{ incident.observations }}</dd></div>{% endif %}
+      </dl>
+      {% if incident.receipt_id %}
+        <div class="request-receipt">
+          <div><span>Recibido asociado</span><strong>{{ incident.receipt.internal_number }}</strong></div>
+          {% if module_access.receipts != 'HIDDEN' %}<a class="button button-secondary" href="{% url 'operations:receipt_detail' incident.receipt_id %}">Ver recibido</a>{% endif %}
+        </div>
+      {% endif %}
+    {% else %}
+      <dl class="request-facts">
+        <div><dt>Clasificación</dt><dd>{{ item.get_fiscal_category_display }}</dd></div>
+        <div><dt>Documento</dt><dd>{% if item.document_number %}{{ item.get_document_type_display }} {{ item.document_number }}{% else %}—{% endif %}</dd></div>
+        <div><dt>Teléfono</dt><dd>{{ item.phone|default:"—" }}</dd></div>
+        <div><dt>Municipio y vereda</dt><dd>{{ item.municipality|default:"—" }}{% if item.village %} · {{ item.village }}{% endif %}</dd></div>
+        <div><dt>Productos solicitados</dt><dd>{{ item.requested_products|join:", "|default:"—" }}</dd></div>
+        <div><dt>Correo de notificación</dt><dd>{{ item.get_email_status_display }}</dd></div>
+        <div><dt>Solicitante</dt><dd>{{ item.requested_by.get_full_name|default:item.requested_by.username }}</dd></div>
+        <div><dt>Fecha de solicitud</dt><dd>{{ item.created_at|date:"d/m/Y H:i" }}</dd></div>
+        {% if item.notes %}<div class="request-fact-wide"><dt>Observaciones</dt><dd class="request-text">{{ item.notes }}</dd></div>{% endif %}
+      </dl>
+      {% if item.resolved_producer %}
+        <div class="request-receipt"><div><span>Productor vinculado</span><strong>{{ item.resolved_producer.name }}</strong></div></div>
+      {% endif %}
+    {% endif %}
+  </section>
+
+  <section class="panel request-review" aria-labelledby="request-review-title">
+    <h2 id="request-review-title">Revisión</h2>
+    {% if item.review_reason %}
+      <div class="request-decision-log">
+        <p class="request-text">{{ item.review_reason }}</p>
+        <small>{% if item.reviewed_by %}{{ item.reviewed_by.get_full_name|default:item.reviewed_by.username }} · {% endif %}{{ item.reviewed_at|date:"d/m/Y H:i" }}</small>
+      </div>
+    {% elif item.review_status == 'PENDING' %}
+      <p class="help-text">Pendiente de decisión.</p>
+    {% endif %}
+    {% if incident.receipt.status == 'VOIDED' and incident.receipt.void_reason %}
+      <div class="request-decision-log"><strong>Motivo de anulación del recibido</strong><p class="request-text">{{ incident.receipt.void_reason }}</p></div>
+    {% endif %}
+    {% if form and item.review_status != 'APPROVED' and item.review_status != 'REJECTED' %}
+      {% if incident %}<p class="help-text">Al aprobar, se genera el recibido con los datos de esta captura.</p>{% endif %}
+      <form class="request-review-form" method="post">
+        {% csrf_token %}
+        {{ form.non_field_errors }}
+        {% for field in form %}
+          <div class="field">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>
+        {% endfor %}
+        <button class="button button-primary" type="submit">Guardar decisión</button>
+      </form>
+    {% endif %}
+  </section>
+</div>

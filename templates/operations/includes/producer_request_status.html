@@ -1,0 +1,11 @@
+{% if row.collection_incident.receipt.status == 'VOIDED' %}
+  <span class="badge badge-danger">Recibido anulado</span>
+{% elif row.review_status == 'REJECTED' %}
+  <span class="badge badge-danger">{% if row.collection_incident %}Captura anulada{% else %}{{ row.get_review_status_display }}{% endif %}</span>
+{% elif row.review_status == 'APPROVED' %}
+  <span class="badge badge-success">{{ row.get_review_status_display }}</span>
+{% elif row.review_status == 'PENDING' %}
+  <span class="badge badge-warning">{{ row.get_review_status_display }}</span>
+{% else %}
+  <span class="badge badge-muted">{{ row.get_review_status_display }}</span>
+{% endif %}

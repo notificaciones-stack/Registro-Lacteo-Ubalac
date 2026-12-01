@@ -55,6 +55,26 @@ class CollectionIncidentTests(TestCase):
         self.api.force_authenticate(self.other_driver)
         self.assertEqual(self.api.get(self.catalog, {"trip": self.trip.pk}).status_code, 404)
 
+    def test_portal_inboxes_show_distinct_requests_and_filter_collection_details(self):
+        capture = self.api.post(self.endpoint, self.payload, format="json")
+        self.assertEqual(capture.status_code, 201)
+        ProducerRequest.objects.create(external_id=uuid4(), requested_by=self.driver, name="Alta de prueba")
+        self.client.force_login(self.admin)
+        inbox = reverse("operations:producer_requests")
+        registrations = self.client.get(inbox)
+        self.assertContains(registrations, "Alta de prueba")
+        self.assertNotContains(registrations, self.outside.name)
+        captures = self.client.get(inbox, {
+            "kind": "OUTSIDE_ROUTE", "q": f"{self.driver.username} {self.vehicle.plate}",
+            "product": self.milk.pk, "date": timezone.localtime(self.capture_at).date(), "status": "PENDING",
+        })
+        self.assertContains(captures, self.outside.name)
+        self.assertContains(captures, self.other_route.name)
+        self.assertNotContains(captures, "Alta de prueba")
+        detail = self.client.get(reverse("operations:producer_request_detail", args=[capture.data["id"]]))
+        self.assertContains(detail, "Anular captura")
+        self.assertNotContains(detail, "Vincular a un productor existente")
+
     def test_pending_approval_creates_exactly_one_receipt_with_original_capture(self):
         first = self.api.post(self.endpoint, self.payload, format="json")
         self.assertEqual(first.status_code, 201, first.data)
