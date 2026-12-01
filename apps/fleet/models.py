@@ -5,7 +5,19 @@ from django.utils import timezone
 from apps.operations.models import UUIDTimeStampedModel
 
 
-class FatigueSurvey(UUIDTimeStampedModel):
+class FleetVehicleRecord(UUIDTimeStampedModel):
+    vehicle = models.ForeignKey('operations.Vehicle', on_delete=models.PROTECT, editable=False)
+
+    class Meta:
+        abstract = True
+
+    def save(self, *args, **kwargs):
+        if self.vehicle_id is None:
+            self.vehicle_id = self.trip.vehicle_id
+        return super().save(*args, **kwargs)
+
+
+class FatigueSurvey(FleetVehicleRecord):
     external_id = models.UUIDField(unique=True)
     trip = models.ForeignKey('operations.RouteTrip', on_delete=models.PROTECT, related_name='fatigue_surveys')
     cycle = models.CharField(max_length=64, blank=True)  # reopening timestamp, not client clock
@@ -25,7 +37,7 @@ class FatigueSurvey(UUIDTimeStampedModel):
         return self.sleep_hours < 6 or self.sleepy or not self.rested or self.fatigue
 
 
-class FuelEntry(UUIDTimeStampedModel):
+class FuelEntry(FleetVehicleRecord):
     external_id = models.UUIDField(unique=True)
     trip = models.ForeignKey('operations.RouteTrip', on_delete=models.PROTECT, related_name='fuel_entries')
     fueled_at = models.DateTimeField('Fecha y hora del tanqueo', default=timezone.now)

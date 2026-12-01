@@ -351,6 +351,16 @@ class RouteTrip(UUIDTimeStampedModel):
     tracks_odometer = models.BooleanField(null=True)
     arrived_at = models.DateTimeField(null=True, blank=True)
     arrival_odometer_km = models.PositiveIntegerField(null=True, blank=True)
+    vehicle_revision = models.PositiveIntegerField(default=0)
+
+    def vehicle_assignment_at(self, moment):
+        if self.vehicle_revision:
+            change = self.vehicle_changes.filter(changed_at__gt=moment).select_related(
+                "previous_vehicle", "previous_inspection",
+            ).first()
+            if change:
+                return change.previous_vehicle, change.previous_inspection, change.previous_tracks_odometer
+        return self.vehicle, self.inspection, self.uses_odometer
 
     @property
     def uses_odometer(self):
@@ -381,6 +391,26 @@ class RouteTrip(UUIDTimeStampedModel):
         return f"{self.route} · {self.driver} · {self.started_at:%Y-%m-%d %H:%M}"
 
 
+class TripVehicleChange(UUIDTimeStampedModel):
+    external_id = models.UUIDField(unique=True)
+    trip = models.ForeignKey(RouteTrip, on_delete=models.PROTECT, related_name="vehicle_changes")
+    previous_vehicle = models.ForeignKey(Vehicle, on_delete=models.PROTECT, related_name="+")
+    replacement_vehicle = models.ForeignKey(Vehicle, on_delete=models.PROTECT, related_name="+")
+    previous_inspection = models.ForeignKey("VehicleInspection", on_delete=models.PROTECT, null=True, related_name="+")
+    replacement_inspection = models.ForeignKey("VehicleInspection", on_delete=models.PROTECT, related_name="+")
+    previous_tracks_odometer = models.BooleanField()
+    changed_at = models.DateTimeField()
+    revision = models.PositiveIntegerField()
+    reason = models.CharField(max_length=1000)
+
+    class Meta:
+        ordering = ["changed_at", "revision"]
+        constraints = [
+            models.UniqueConstraint(fields=["trip", "revision"], name="trip_vehicle_change_revision"),
+        ]
+        indexes = [models.Index(fields=["trip", "changed_at"], name="trip_vehicle_change_time")]
+
+
 class WeighbridgeRecord(UUIDTimeStampedModel):
     """Laboratory validation of the milk that physically arrived for a trip."""
 
@@ -396,9 +426,12 @@ class WeighbridgeRecord(UUIDTimeStampedModel):
     trip = models.OneToOneField(RouteTrip, on_delete=models.PROTECT, related_name="weighbridge_record")
     weighed_at = models.DateTimeField(default=timezone.now, db_index=True)
     scale_ticket = models.CharField(max_length=80, blank=True)
-    gross_weight_kg = models.DecimalField(max_digits=14, decimal_places=2)
-    tare_weight_kg = models.DecimalField(max_digits=14, decimal_places=2)
-    density_kg_l = models.DecimalField(max_digits=7, decimal_places=4, default=Decimal("1.0300"))
+    # Retain the original source values on historical records.
+    gross_weight_kg = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    tare_weight_kg = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    density_kg_l = models.DecimalField(max_digits=7, decimal_places=4, null=True, blank=True)
+    measured_liters = models.DecimalField("Litros registrados en báscula", max_digits=14, decimal_places=2,
+                                         null=True, blank=True, validators=[MinValueValidator(Decimal("0"))])
     tolerance_percent = models.DecimalField(max_digits=6, decimal_places=3, default=Decimal("0.500"))
     net_weight_kg = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
     collected_liters = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
@@ -421,6 +454,7 @@ class WeighbridgeRecord(UUIDTimeStampedModel):
             models.CheckConstraint(condition=Q(gross_weight_kg__gt=models.F("tare_weight_kg")), name="weighbridge_gross_gt_tare"),
             models.CheckConstraint(condition=Q(tare_weight_kg__gte=0), name="weighbridge_tare_gte_zero"),
             models.CheckConstraint(condition=Q(density_kg_l__gte=Decimal("0.9000"), density_kg_l__lte=Decimal("1.2000")), name="weighbridge_density_range"),
+            models.CheckConstraint(condition=Q(measured_liters__gte=0) | Q(measured_liters__isnull=True), name="weighbridge_measured_nonnegative"),
             models.CheckConstraint(condition=Q(tolerance_percent__gte=0, tolerance_percent__lte=100), name="weighbridge_tolerance_range"),
         ]
 
@@ -435,9 +469,9 @@ class WeighbridgeRecord(UUIDTimeStampedModel):
         if self.tolerance_percent is not None and not Decimal("0") <= self.tolerance_percent <= Decimal("100"):
             errors["tolerance_percent"] = "La tolerancia debe estar entre 0 y 100 %."
         if self.weighed_at and self.weighed_at > timezone.now() + timedelta(minutes=5):
-            errors["weighed_at"] = "La fecha del pesaje no puede estar en el futuro."
+            errors["weighed_at"] = "La fecha de la medición no puede estar en el futuro."
         if self.trip_id and self.weighed_at and self.weighed_at < self.trip.started_at:
-            errors["weighed_at"] = "El pesaje no puede ser anterior al inicio del recorrido."
+            errors["weighed_at"] = "La medición no puede ser anterior al inicio del recorrido."
         if errors:
             raise ValidationError(errors)
 
@@ -450,11 +484,11 @@ class WeighbridgeRevision(models.Model):
 
     record = models.ForeignKey(WeighbridgeRecord, on_delete=models.PROTECT, related_name="revisions")
     revision_number = models.PositiveIntegerField()
-    gross_weight_kg = models.DecimalField(max_digits=14, decimal_places=2)
-    tare_weight_kg = models.DecimalField(max_digits=14, decimal_places=2)
-    density_kg_l = models.DecimalField(max_digits=7, decimal_places=4)
+    gross_weight_kg = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    tare_weight_kg = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    density_kg_l = models.DecimalField(max_digits=7, decimal_places=4, null=True, blank=True)
     tolerance_percent = models.DecimalField(max_digits=6, decimal_places=3)
-    net_weight_kg = models.DecimalField(max_digits=14, decimal_places=2)
+    net_weight_kg = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
     collected_liters = models.DecimalField(max_digits=14, decimal_places=2)
     actual_liters = models.DecimalField(max_digits=14, decimal_places=2)
     variance_liters = models.DecimalField(max_digits=14, decimal_places=2)
@@ -588,10 +622,14 @@ class MilkReceipt(UUIDTimeStampedModel):
             if self.producer_id and not self.producer.active:
                 errors["producer"] = "El productor seleccionado está inactivo."
             if self.vehicle_id and not self.vehicle.active:
-                errors["vehicle"] = "El vehículo seleccionado está inactivo."
-        if self.trip_id:
-            if self.vehicle_id != self.trip.vehicle_id:
-                errors["vehicle"] = "El vehículo debe coincidir con el recorrido asociado."
+                historical = (self.trip_id and self.trip.vehicle_revision and self.collected_at
+                              and self.trip.vehicle_changes.filter(changed_at__gt=self.collected_at).exists())
+                if not historical:
+                    errors["vehicle"] = "El vehículo seleccionado está inactivo."
+        if self.trip_id and self.collected_at:
+            assigned_vehicle, _, _ = self.trip.vehicle_assignment_at(self.collected_at)
+            if self.vehicle_id != assigned_vehicle.pk:
+                errors["vehicle"] = "La placa debe coincidir con el vehículo del recorrido a la hora de la recolección."
             scheduled_route = self.trip.schedule.producer_routes.get(str(self.producer_id)) if self.trip.schedule_id else None
             expected_route = scheduled_route or str(self.trip.route_id)
             if str(self.route_id) != expected_route:
@@ -612,7 +650,9 @@ class MilkReceipt(UUIDTimeStampedModel):
 class ProducerCollectionIncident(UUIDTimeStampedModel):
     request = models.OneToOneField(ProducerRequest, on_delete=models.CASCADE, related_name="collection_incident")
     producer = models.ForeignKey(Producer, on_delete=models.PROTECT)
+    vehicle = models.ForeignKey(Vehicle, on_delete=models.PROTECT, editable=False)
     producer_route = models.ForeignKey(Route, on_delete=models.PROTECT, null=True, blank=True)
+    producer_outside_schedule = models.BooleanField(null=True, blank=True)
     trip = models.ForeignKey(RouteTrip, on_delete=models.PROTECT)
     product = models.ForeignKey(CollectionProduct, on_delete=models.PROTECT)
     collected_at = models.DateTimeField()

@@ -3,30 +3,33 @@ from decimal import Decimal
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
-from apps.operations.models import CollectionProduct, VehicleInspection, MilkReceipt, Producer, ProducerCollectionIncident, ProducerRequest, Route, RouteTrip, RouteSchedule, Vehicle
+from apps.operations.models import CollectionProduct, VehicleInspection, MilkReceipt, Producer, ProducerCollectionIncident, ProducerRequest, Route, RouteTrip, RouteSchedule, TripVehicleChange, Vehicle
 from apps.operations.services import create_receipt
 
 
 class CollectionCaptureSerializer(serializers.ModelSerializer):
     external_id = serializers.UUIDField()
+    vehicle = serializers.PrimaryKeyRelatedField(queryset=Vehicle.objects.all(), required=False)
     liters = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"))
 
     class Meta:
         model = ProducerCollectionIncident
-        fields = ["external_id", "producer", "product", "trip", "collected_at", "liters", "observations", "support_type", "payment_method", "support_number"]
+        fields = ["external_id", "producer", "product", "trip", "vehicle", "collected_at", "liters", "observations", "support_type", "payment_method", "support_number"]
         extra_kwargs = {name: {"default": ""} for name in ("observations", "support_type", "payment_method", "support_number")}
 
 
 class CollectionIncidentSerializer(serializers.ModelSerializer):
     product_name = serializers.CharField(source="product.name", read_only=True)
-    vehicle = serializers.UUIDField(source="trip.vehicle_id", read_only=True)
+    vehicle = serializers.UUIDField(source="vehicle_id", read_only=True)
+    vehicle_plate = serializers.CharField(source="vehicle.plate", read_only=True)
     route = serializers.UUIDField(source="trip.route_id", read_only=True)
     receipt_number = serializers.CharField(source="receipt.internal_number", read_only=True, allow_null=True)
 
     class Meta:
         model = ProducerCollectionIncident
-        fields = ["producer", "producer_route", "product", "product_name", "trip", "vehicle", "route", "collected_at", "liters",
-                  "observations", "support_type", "payment_method", "support_number", "receipt", "receipt_number"]
+        fields = ["producer", "producer_route", "product", "product_name", "trip", "vehicle", "vehicle_plate", "route", "collected_at", "liters",
+                  "producer_outside_schedule", "observations", "support_type", "payment_method", "support_number",
+                  "receipt", "receipt_number"]
 
 
 class ProducerRequestSerializer(serializers.ModelSerializer):
@@ -70,10 +73,8 @@ class CollectionProducerSerializer(serializers.ModelSerializer):
         prices = list(obj.product_prices.all())
         if prices:
             return [str(price.product_id) for price in prices if price.product.active]
-        ids = [self.context.get("implicit_milk_id")]
-        if obj.assigned_to_trip:
-            ids.append(self.context.get("scheduled_whey_id"))
-        return [str(pk) for pk in ids if pk]
+        implicit_milk_id = self.context.get("implicit_milk_id")
+        return [str(implicit_milk_id)] if implicit_milk_id else []
 
     class Meta:
         model = Producer
@@ -103,24 +104,32 @@ class ProductSerializer(serializers.ModelSerializer):
 
 class VehicleInspectionSerializer(serializers.ModelSerializer):
     external_id = serializers.UUIDField(validators=[])
+    replacement_trip = serializers.UUIDField(write_only=True, required=False)
     vehicle_plate = serializers.CharField(source="vehicle.plate", read_only=True)
 
     class Meta:
         model = VehicleInspection
-        fields = ["id", "external_id", "vehicle", "vehicle_plate", "inspected_on", "odometer_km", "brakes", "tires", "lights", "fluids", "tank_hygiene", "documents", "safety_kit", "observations", "safe_to_operate", "created_at"]
+        fields = ["id", "external_id", "vehicle", "vehicle_plate", "inspected_on", "odometer_km", "brakes", "tires", "lights", "fluids", "tank_hygiene", "documents", "safety_kit", "observations", "safe_to_operate", "created_at", "replacement_trip"]
         read_only_fields = ["id", "inspected_on", "created_at"]
 
     def validate(self, attrs):
         from apps.operations.services.dispatch import field_driver, runnable_plans
+        from apps.operations.services.vehicle_changes import available_replacements, can_change_vehicle
         from django.utils import timezone
         user = self.context["request"].user
         vehicle = attrs["vehicle"]
-        if field_driver(user) and not (
-            runnable_plans(user, today_only=True).filter(vehicle=vehicle).exists()
-            or RouteTrip.objects.filter(driver=user, vehicle=vehicle, started_at__date=timezone.localdate(),
-                                        ended_at__isnull=True).exists()
-        ):
-            raise serializers.ValidationError("La placa no está programada para su usuario hoy.")
+        replacement_trip_id = attrs.pop("replacement_trip", None)
+        if field_driver(user):
+            if replacement_trip_id:
+                trip = RouteTrip.objects.filter(pk=replacement_trip_id, driver=user).first()
+                if not trip or not can_change_vehicle(trip, user) or not available_replacements(trip).filter(pk=vehicle.pk).exists():
+                    raise serializers.ValidationError("La placa no está disponible como reemplazo para este recorrido.")
+            elif not (
+                runnable_plans(user, today_only=True).filter(vehicle=vehicle).exists()
+                or RouteTrip.objects.filter(driver=user, vehicle=vehicle, started_at__date=timezone.localdate(),
+                                            ended_at__isnull=True).exists()
+            ):
+                raise serializers.ValidationError("La placa no está programada para su usuario hoy.")
         if not vehicle.tracks_odometer:
             attrs["odometer_km"] = None
         instance = VehicleInspection(**attrs, driver=self.context["request"].user)
@@ -175,6 +184,30 @@ class RouteScheduleSerializer(serializers.ModelSerializer):
         fields = ["id", "scheduled_date", "shift", "shift_label", "collection_type", "collection_type_label", "product_id", "status", "status_label", "driver", "driver_name", "route", "route_name", "route_ids", "vehicle", "vehicle_plate", "producer_details", "notes", "updated_at"]
 
 
+class ReplacementVehicleSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Vehicle
+        fields = ["id", "plate", "name", "tracks_odometer"]
+
+
+class VehicleChangeInputSerializer(serializers.Serializer):
+    external_id = serializers.UUIDField()
+    expected_revision = serializers.IntegerField(min_value=0)
+    replacement = serializers.PrimaryKeyRelatedField(queryset=Vehicle.objects.all())
+    inspection_id = serializers.UUIDField()
+    reason = serializers.CharField(max_length=1000)
+
+
+class TripVehicleChangeSerializer(serializers.ModelSerializer):
+    previous_plate = serializers.CharField(source="previous_vehicle.plate", read_only=True)
+    replacement_plate = serializers.CharField(source="replacement_vehicle.plate", read_only=True)
+
+    class Meta:
+        model = TripVehicleChange
+        fields = ["id", "external_id", "previous_vehicle", "previous_plate", "replacement_vehicle", "replacement_plate",
+                  "changed_at", "reason", "revision"]
+
+
 class RouteTripSerializer(serializers.ModelSerializer):
     reopened_at = serializers.SerializerMethodField()
     shift_label = serializers.CharField(source="schedule.get_shift_display", read_only=True, default="Sin turno")
@@ -192,8 +225,8 @@ class RouteTripSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = RouteTrip
-        fields = ["id", "schedule", "shift_label", "tracks_odometer", "arrived_at", "arrival_odometer_km", "product", "product_name", "inspection", "route", "route_name", "vehicle", "vehicle_plate", "driver", "driver_name", "started_at", "ended_at", "reopened_at", "notes"]
-        read_only_fields = ["id", "driver", "driver_name", "started_at", "ended_at", "reopened_at", "arrived_at", "arrival_odometer_km"]
+        fields = ["id", "schedule", "shift_label", "tracks_odometer", "arrived_at", "arrival_odometer_km", "product", "product_name", "inspection", "route", "route_name", "vehicle", "vehicle_plate", "vehicle_revision", "driver", "driver_name", "started_at", "ended_at", "reopened_at", "notes"]
+        read_only_fields = ["id", "driver", "driver_name", "started_at", "ended_at", "reopened_at", "arrived_at", "arrival_odometer_km", "vehicle_revision"]
 
 
 class MilkReceiptSerializer(serializers.ModelSerializer):
@@ -285,11 +318,6 @@ class MilkReceiptSerializer(serializers.ModelSerializer):
         if not producer.active:
             raise serializers.ValidationError("El productor está inactivo.")
         return producer
-
-    def validate_vehicle(self, vehicle):
-        if not vehicle.active:
-            raise serializers.ValidationError("El vehículo está inactivo.")
-        return vehicle
 
     def create(self, validated_data):
         request = self.context["request"]

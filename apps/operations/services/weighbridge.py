@@ -33,6 +33,8 @@ def save_weighbridge_draft(*, trip, values, user, request=None):
     record = WeighbridgeRecord.objects.select_for_update().filter(trip=trip).first()
     if record and record.status == WeighbridgeRecord.Status.VALIDATED:
         raise ValidationError("El registro está validado. Administración debe habilitar una corrección.")
+    if values.get("measured_liters") is None:
+        raise ValidationError("Ingrese los litros registrados en báscula.")
     created = record is None
     record = record or WeighbridgeRecord(trip=trip, created_by=user, updated_by=user)
     for field, value in values.items():
@@ -40,7 +42,8 @@ def save_weighbridge_draft(*, trip, values, user, request=None):
     record.updated_by = user
     record.full_clean()
     record.save()
-    record_event(actor=user, action=AuditEvent.Action.CREATE if created else AuditEvent.Action.UPDATE, instance=record, changes={"status": record.status, "gross_weight_kg": str(record.gross_weight_kg), "tare_weight_kg": str(record.tare_weight_kg)}, request=request)
+    record_event(actor=user, action=AuditEvent.Action.CREATE if created else AuditEvent.Action.UPDATE, instance=record,
+                 changes={"status": record.status, "measured_liters": str(record.measured_liters)}, request=request)
     return record
 
 
@@ -54,6 +57,8 @@ def validate_weighbridge(*, record, user, request=None):
         raise ValidationError("Este registro ya fue validado.")
     if locked.trip.ended_at is None:
         raise ValidationError("El recorrido debe estar cerrado.")
+    if locked.measured_liters is None:
+        raise ValidationError("Guarde los litros registrados en báscula antes de validar.")
     receipts = MilkReceipt.objects.select_for_update().filter(trip=locked.trip, status=MilkReceipt.Status.CONFIRMED)
     duplicates = receipts.filter(product__family="MILK").values("producer_id", "product_id").annotate(total=Count("id")).filter(total__gt=1)
     if duplicates.exists():
@@ -61,14 +66,12 @@ def validate_weighbridge(*, record, user, request=None):
     collected = receipts.aggregate(total=Sum("liters"))["total"] or Decimal("0")
     if collected <= 0:
         raise ValidationError("El recorrido no tiene litros confirmados para comparar.")
-    net = (locked.gross_weight_kg - locked.tare_weight_kg).quantize(Q2, rounding=ROUND_HALF_UP)
-    actual = (net / locked.density_kg_l).quantize(Q2, rounding=ROUND_HALF_UP)
+    actual = locked.measured_liters
     variance = (actual - collected).quantize(Q2, rounding=ROUND_HALF_UP)
     variance_percent = ((variance / collected) * Decimal("100")).quantize(Q4, rounding=ROUND_HALF_UP)
     threshold = collected * locked.tolerance_percent / Decimal("100")
     result = WeighbridgeRecord.Result.LOSS if variance < -threshold else WeighbridgeRecord.Result.GAIN if variance > threshold else WeighbridgeRecord.Result.BALANCED
     now = timezone.now()
-    locked.net_weight_kg = net
     locked.collected_liters = collected
     locked.actual_liters = actual
     locked.variance_liters = variance
@@ -83,9 +86,8 @@ def validate_weighbridge(*, record, user, request=None):
     locked.save()
     revision_number = (locked.revisions.select_for_update().aggregate(last=Max("revision_number"))["last"] or 0) + 1
     WeighbridgeRevision.objects.create(
-        record=locked, revision_number=revision_number, gross_weight_kg=locked.gross_weight_kg,
-        tare_weight_kg=locked.tare_weight_kg, density_kg_l=locked.density_kg_l,
-        tolerance_percent=locked.tolerance_percent, net_weight_kg=net, collected_liters=collected,
+        record=locked, revision_number=revision_number,
+        tolerance_percent=locked.tolerance_percent, collected_liters=collected,
         actual_liters=actual, variance_liters=variance, variance_percent=variance_percent,
         result=result, scale_ticket=locked.scale_ticket, laboratory_notes=locked.laboratory_notes,
         correction_reason=locked.correction_reason, validated_by=user, validated_at=now,

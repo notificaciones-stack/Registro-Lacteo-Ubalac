@@ -5,6 +5,7 @@ from datetime import timedelta
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.auditlog.models import AuditEvent
@@ -77,11 +78,15 @@ def create_receipt(*, user, request=None, external_id=None, **validated_data) ->
         collected_at = validated_data.get("collected_at")
         if require_trip and collected_at and collected_at > timezone.now() + timedelta(minutes=5):
             raise ValidationError("La fecha de captura no puede estar en el futuro.")
-        trip = RouteTrip.objects.filter(driver=user, vehicle=validated_data.get("vehicle"), ended_at__isnull=True).first()
-        if trip and require_trip and collected_at and collected_at < trip.started_at:
-            trip = None
-        if not trip and require_trip and collected_at:
-            trip = RouteTrip.objects.filter(driver=user, vehicle=validated_data.get("vehicle"), started_at__lte=collected_at, ended_at__gte=collected_at).order_by("-started_at").first()
+        vehicle = validated_data.get("vehicle")
+        own_trips = RouteTrip.objects.filter(driver=user)
+        if require_trip and collected_at and vehicle:
+            candidates = (own_trips.select_for_update().filter(started_at__lte=collected_at)
+                          .filter(Q(ended_at__isnull=True) | Q(ended_at__gte=collected_at)))
+            trip = next((candidate for candidate in candidates
+                         if candidate.vehicle_assignment_at(collected_at)[0].pk == vehicle.pk), None)
+        else:
+            trip = own_trips.filter(vehicle=vehicle, ended_at__isnull=True).first()
         if require_trip and not trip:
             raise ValidationError("Abra un recorrido con este vehículo o revise la hora capturada: no hay un recorrido que cubra la fecha de recolección.")
         if trip:

@@ -90,7 +90,7 @@ class ProducerRequestFilters(forms.Form):
                 match |= (Q(requested_by__first_name__icontains=term) | Q(requested_by__last_name__icontains=term)
                           | Q(requested_by__username__icontains=term) | Q(collection_incident__trip__route__name__icontains=term)
                           | Q(collection_incident__producer_route__name__icontains=term)
-                          | Q(collection_incident__trip__vehicle__plate__icontains=term))
+                          | Q(collection_incident__vehicle__plate__icontains=term))
             rows = rows.filter(match)
         return rows
 
@@ -101,7 +101,7 @@ def producer_requests(request, pk=None):
     may_review = access_for(request.user).allows("producer_requests", EDIT) and request.user.role not in {"DRIVER", "COLLECTOR"}
     rows = ProducerRequest.objects.select_related(
         "requested_by", "resolved_producer", "reviewed_by", "collection_incident__trip__route",
-        "collection_incident__trip__vehicle", "collection_incident__producer_route", "collection_incident__product",
+        "collection_incident__vehicle", "collection_incident__producer_route", "collection_incident__product",
         "collection_incident__receipt",
     ).order_by("-created_at", "-pk")
     if request.user.role in {"DRIVER", "COLLECTOR"} and not request.user.is_superuser:

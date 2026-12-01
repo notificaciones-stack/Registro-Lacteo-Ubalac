@@ -13,7 +13,7 @@
         <div><dt>Fecha de captura</dt><dd>{{ incident.collected_at|date:"d/m/Y H:i" }}</dd></div>
         <div><dt>Ruta del recorrido</dt><dd>{{ incident.trip.route.name }}</dd></div>
         <div><dt>Ruta del productor al capturar</dt><dd>{{ incident.producer_route.name|default:"Sin ruta asignada" }}</dd></div>
-        <div><dt>Placa</dt><dd>{{ incident.trip.vehicle.plate }}</dd></div>
+        <div><dt>Placa</dt><dd>{{ incident.vehicle.plate }}</dd></div>
         <div class="request-fact-highlight"><dt>Volumen recogido · {{ incident.product.name }}</dt><dd>{{ incident.liters|floatformat:2 }} L</dd></div>
         {% if item.document_number %}<div><dt>Documento del productor</dt><dd>{{ item.get_document_type_display }} {{ item.document_number }}</dd></div>{% endif %}
         {% if item.municipality %}<div><dt>Municipio</dt><dd>{{ item.municipality }}</dd></div>{% endif %}

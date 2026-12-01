@@ -89,6 +89,7 @@ class CollectionIncidentTests(TestCase):
         captured = self.api.post(self.endpoint, payload, format="json")
         self.assertEqual(captured.status_code, 201, captured.data)
         self.assertEqual(captured.data["collection"]["product_name"], whey.name)
+        self.assertIs(captured.data["collection"]["producer_outside_schedule"], True)
         self.assertEqual(self.api.post(self.endpoint, payload, format="json").status_code, 200)
         request_list = reverse("api-v1:producer-request-list")
         date = timezone.localtime(self.capture_at).date()
@@ -102,8 +103,12 @@ class CollectionIncidentTests(TestCase):
 
     def test_outside_family_remains_under_review_when_producer_becomes_assigned(self):
         whey = CollectionProduct.objects.get(code="suero")
+        ProducerProduct.objects.create(producer=self.assigned, product=self.milk)
+        ProducerProduct.objects.create(producer=self.assigned, product=whey)
         payload = {**self.payload, "producer": str(self.assigned.pk), "product": str(whey.pk)}
-        self.assertEqual(self.api.post(self.endpoint, payload, format="json").status_code, 201)
+        response = self.api.post(self.endpoint, payload, format="json")
+        self.assertEqual(response.status_code, 201)
+        self.assertIs(response.data["collection"]["producer_outside_schedule"], False)
         self.assertFalse(MilkReceipt.objects.exists())
 
     def test_portal_inboxes_show_distinct_requests_and_filter_collection_details(self):

@@ -1,6 +1,7 @@
 import base64
 import binascii
 import io
+from datetime import timedelta
 from decimal import Decimal
 from PIL import Image, ImageOps, UnidentifiedImageError
 from django.core.exceptions import ValidationError, PermissionDenied
@@ -62,6 +63,7 @@ def save_record(model, data, user, request=None):
         if existing.trip_id != trip.pk:
             raise ValidationError('Identificador ya utilizado en otro recorrido.')
         return existing
+    reported_vehicle = data.pop('vehicle', None)
     if model is FatigueSurvey:
         from django.utils.dateparse import parse_datetime
         expected = data.pop('expected_cycle', cycle_for(trip))
@@ -76,29 +78,38 @@ def save_record(model, data, user, request=None):
             return existing
         if not data.get('commitment') or not 0 <= data['sleep_hours'] <= 24:
             raise ValidationError('Confirme el compromiso y registre entre 0 y 24 horas de descanso.')
+        recorded_at = data.pop('recorded_at', None)
+        limit = timezone.now() + timedelta(minutes=5)
+        if recorded_at and not trip.started_at <= recorded_at <= min(limit, trip.ended_at or limit):
+            raise ValidationError('La fecha de la encuesta debe pertenecer al recorrido.')
+        vehicle = trip.vehicle_assignment_at(recorded_at)[0] if recorded_at else trip.vehicle
     else:
         now = timezone.now()
         if data['fueled_at'] > now or data['fueled_at'] < trip.started_at or (trip.ended_at and data['fueled_at'] > trip.ended_at):
             raise ValidationError('El tanqueo debe pertenecer al intervalo del recorrido y no estar en el futuro.')
-        if not trip.uses_odometer:
+        vehicle, inspection, tracks_odometer = trip.vehicle_assignment_at(data['fueled_at'])
+        if not tracks_odometer:
             data["odometer_km"] = None
-        if trip.uses_odometer and data.get("odometer_km") is None:
+        if tracks_odometer and data.get("odometer_km") is None:
             raise ValidationError("La placa requiere el kilometraje del tanqueo.")
         reading = data.get("odometer_km")
-        previous = FuelEntry.objects.filter(trip__vehicle=trip.vehicle, odometer_km__isnull=False, fueled_at__lte=data['fueled_at']).defer('fuel_photo', 'invoice_photo').order_by('-fueled_at').first()
-        following = FuelEntry.objects.filter(trip__vehicle=trip.vehicle, odometer_km__isnull=False, fueled_at__gt=data['fueled_at']).defer('fuel_photo', 'invoice_photo').order_by('fueled_at').first()
+        readings = FuelEntry.objects.filter(vehicle=vehicle, odometer_km__isnull=False).defer('fuel_photo', 'invoice_photo')
+        previous = readings.filter(fueled_at__lte=data['fueled_at']).order_by('-fueled_at').first()
+        following = readings.filter(fueled_at__gt=data['fueled_at']).order_by('fueled_at').first()
         if reading is not None and ((previous and previous.odometer_km > reading) or (following and following.odometer_km < reading)):
             raise ValidationError('El kilometraje no concuerda con los tanqueos del vehículo.')
-        if reading is not None and trip.inspection_id and trip.inspection.odometer_km is not None and reading < trip.inspection.odometer_km:
+        if reading is not None and inspection and inspection.odometer_km is not None and reading < inspection.odometer_km:
             raise ValidationError('El kilometraje es menor al registrado en la inspección inicial.')
         data['fuel_photo'] = normalize_photo(data['fuel_photo'])
         data['invoice_photo'] = normalize_photo(data['invoice_photo'])
-    item = model(**data)
+    if reported_vehicle and reported_vehicle.pk != vehicle.pk:
+        raise ValidationError('La placa debe coincidir con el vehículo del recorrido a la hora del registro.')
+    item = model(vehicle=vehicle, **data)
     item.full_clean()
     item.save()
     record_event(actor=user, action=AuditEvent.Action.CREATE, instance=item, request=request)
     if model is FatigueSurvey and item.has_risk:
-        enqueue_notification(key=f'fatigue:{item.pk}', subject='UBALAC · Alerta de fatiga al cierre de turno', body=f'Conductor: {trip.driver}\nPlaca: {trip.vehicle}\nRuta: {trip.route}\nObservaciones: {item.observations}\nRevisar antes de autorizar nueva conducción.')
+        enqueue_notification(key=f'fatigue:{item.pk}', subject='UBALAC · Alerta de fatiga al cierre de turno', body=f'Conductor: {trip.driver}\nPlaca: {item.vehicle}\nRuta: {trip.route}\nObservaciones: {item.observations}\nRevisar antes de autorizar nueva conducción.')
     return item
 
 
@@ -106,10 +117,10 @@ def efficiency(entry):
     """Full-to-full interval; include intermediate partial fills, regardless of report filters."""
     if not entry.full_tank or entry.odometer_km is None:
         return None
-    previous = FuelEntry.objects.filter(trip__vehicle=entry.trip.vehicle, full_tank=True, odometer_km__isnull=False, fueled_at__lt=entry.fueled_at).defer('fuel_photo', 'invoice_photo').order_by('-fueled_at').first()
+    previous = FuelEntry.objects.filter(vehicle_id=entry.vehicle_id, full_tank=True, odometer_km__isnull=False, fueled_at__lt=entry.fueled_at).defer('fuel_photo', 'invoice_photo').order_by('-fueled_at').first()
     if not previous or entry.odometer_km <= previous.odometer_km:
         return None
-    fills = FuelEntry.objects.filter(trip__vehicle=entry.trip.vehicle, fueled_at__gt=previous.fueled_at, fueled_at__lte=entry.fueled_at)
+    fills = FuelEntry.objects.filter(vehicle_id=entry.vehicle_id, fueled_at__gt=previous.fueled_at, fueled_at__lte=entry.fueled_at)
     gallons = sum(fills.values_list('gallons', flat=True), Decimal(0))
     return round(Decimal(entry.odometer_km - previous.odometer_km) / gallons, 2) if gallons else None
 

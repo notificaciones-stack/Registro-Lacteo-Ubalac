@@ -21,7 +21,11 @@
     <tbody>{% for trip in trips %}
       <tr>
         <td>{{ trip.route.name }}<br><small>{{ trip.product.name }}{% if trip.schedule_id %} · {{ trip.schedule.get_shift_display }}{% endif %}</small></td>
-        <td>{{ trip.vehicle.plate }}</td><td>{{ trip.driver.get_full_name|default:trip.driver.username }}</td>
+        <td>{{ trip.vehicle.plate }}{% with changes=trip.vehicle_changes.all %}{% if changes %}
+          <details><summary>Cambios por varado</summary><ul>{% for change in changes %}
+            <li>{{ change.changed_at|date:"d/m/Y H:i" }} · {{ change.previous_vehicle.plate }} → {{ change.replacement_vehicle.plate }}<br>{{ change.reason }}</li>
+          {% endfor %}</ul></details>
+        {% endif %}{% endwith %}</td><td>{{ trip.driver.get_full_name|default:trip.driver.username }}</td>
         <td>{{ trip.started_at|date:"d/m/Y H:i" }}</td><td>{{ trip.ended_at|date:"d/m/Y H:i"|default:"—" }}{% if trip.reopen_reason %}<small class="muted">Última reapertura: {{ trip.reopen_reason }}</small>{% endif %}</td>
         <td><span class="badge {% if trip.ended_at %}badge-muted{% else %}badge-success{% endif %}">{% if trip.ended_at %}Cerrado{% else %}En curso{% endif %}</span></td>
         <td>{% if not trip.ended_at and module_access.trips == 'EDIT' %}{% if not trip.arrived_at %}<a href="{% url 'operations:trip_arrival' trip.pk %}">Registrar llegada</a>{% else %}Llegada registrada{% endif %}<form method="post" action="{% url 'operations:trip_close' trip.pk %}">{% csrf_token %}<button class="link-button" type="submit">Cerrar</button></form>{% elif trip.ended_at and module_access.reopen == 'EDIT' %}<a href="{% url 'operations:trip_reopen' trip.pk %}">Reabrir {{ trip.schedule.get_shift_display|default:"recorrido" }} con motivo</a>{% else %}—{% endif %}</td>

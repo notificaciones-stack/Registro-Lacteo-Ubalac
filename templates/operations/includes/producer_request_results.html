@@ -21,7 +21,7 @@
               <td><strong>{{ row.name }}</strong><small>{{ row.farm_name|default:row.document_number }}</small></td>
               {% if collection %}
                 {% with capture=row.collection_incident %}
-                  <td>{{ row.requested_by.get_full_name|default:row.requested_by.username }}<small>{{ capture.trip.vehicle.plate }} · {{ capture.collected_at|date:"d/m/Y H:i" }}</small></td>
+                  <td>{{ row.requested_by.get_full_name|default:row.requested_by.username }}<small>{{ capture.vehicle.plate }} · {{ capture.collected_at|date:"d/m/Y H:i" }}</small></td>
                   <td>{{ capture.trip.route.name }}<small>Del productor · {{ capture.producer_route.name|default:"Sin ruta asignada" }}</small></td>
                   <td>{{ capture.product.name }}<small>{{ capture.liters|floatformat:2 }} L</small></td>
                 {% endwith %}

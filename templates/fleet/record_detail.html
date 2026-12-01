@@ -6,7 +6,7 @@
 <div class="page-header">
   <div class="module-title">
     {% if is_fatigue %}{% include "includes/module_icon.html" with icon="fatigue" tone="amber" %}{% else %}{% include "includes/module_icon.html" with icon="fuel" tone="green" %}{% endif %}
-    <div><h1>{% if is_fatigue %}Ficha de descanso{% else %}Ficha de tanqueo{% endif %}</h1><p>{{ item.trip.driver.get_full_name|default:item.trip.driver.username }} · {{ item.trip.vehicle.plate }}</p></div>
+    <div><h1>{% if is_fatigue %}Ficha de descanso{% else %}Ficha de tanqueo{% endif %}</h1><p>{{ item.trip.driver.get_full_name|default:item.trip.driver.username }} · {{ item.vehicle.plate }}</p></div>
   </div>
   <div class="page-actions">
     <a class="button button-secondary" href="{% if is_fatigue %}{% url 'fleet:fatigue' %}{% else %}{% url 'fleet:fuel' %}{% endif %}{% querystring %}">Volver al listado</a>
@@ -21,7 +21,7 @@
   </div>
   <dl class="fleet-detail-grid">
     <div><dt>{% include "includes/inline_icon.html" with icon="drivers" %} Conductor</dt><dd>{{ item.trip.driver.get_full_name|default:item.trip.driver.username }}</dd></div>
-    <div><dt>{% include "includes/inline_icon.html" with icon="vehicles" %} Placa</dt><dd>{{ item.trip.vehicle.plate }}</dd></div>
+    <div><dt>{% include "includes/inline_icon.html" with icon="vehicles" %} Placa</dt><dd>{{ item.vehicle.plate }}</dd></div>
     <div><dt>{% include "includes/inline_icon.html" with icon="routes" %} Ruta</dt><dd>{{ item.trip.route.name }}</dd></div>
     <div><dt>{% include "includes/inline_icon.html" with icon="clock" %} Turno</dt><dd>{{ item.trip.schedule.get_shift_display|default:'Sin turno' }}</dd></div>
     {% if is_fatigue %}

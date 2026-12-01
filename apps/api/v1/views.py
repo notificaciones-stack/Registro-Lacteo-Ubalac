@@ -27,10 +27,13 @@ from apps.operations.assignments import driver_profile
 from apps.operations.services.collection_incidents import CollectionConflict, submit_collection_incident
 from apps.operations.services.documents import trip_producers
 from apps.operations.services.trips import auto_close_expired_trips, close_trip, start_trip
+from apps.operations.services.vehicle_changes import VehicleChangeConflict, available_replacements, can_change_vehicle, change_trip_vehicle
 
 from .permissions import RoleWritePermission
 from .serializers import MilkReceiptSerializer, ProducerRequestSerializer, ProducerSerializer, RouteSerializer, RouteScheduleSerializer, RouteTripSerializer, VehicleSerializer
-from .serializers import CollectionCaptureSerializer, CollectionProducerSerializer, ProductSerializer, VehicleInspectionSerializer
+from .serializers import (CollectionCaptureSerializer, CollectionProducerSerializer, ProductSerializer,
+                          ReplacementVehicleSerializer, TripVehicleChangeSerializer, VehicleChangeInputSerializer,
+                          VehicleInspectionSerializer)
 from apps.operations.models import CollectionProduct, VehicleInspection
 
 
@@ -38,7 +41,8 @@ class ProducerRequestViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, m
     serializer_class = ProducerRequestSerializer
     permission_classes = [RoleWritePermission]
     write_roles = {User.Role.DRIVER, User.Role.COLLECTOR}
-    queryset = ProducerRequest.objects.select_related("collection_incident__trip", "collection_incident__product", "collection_incident__receipt").order_by("-created_at", "-pk")
+    queryset = ProducerRequest.objects.select_related("collection_incident__trip", "collection_incident__product",
+                                                     "collection_incident__vehicle", "collection_incident__receipt").order_by("-created_at", "-pk")
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -208,17 +212,13 @@ class ProducerViewSet(viewsets.ReadOnlyModelViewSet):
             return Response({"detail": "Disponible solo para conductores y recolectores."}, status=403)
         trip_param = request.query_params.get("trip")
         assigned = Value(False)
-        scheduled_whey_id = None
         if trip_param is not None or request.query_params.get("scope") != "directory":
             trip_id = serializers.UUIDField().run_validation(trip_param)
             trip = get_object_or_404(RouteTrip.objects.select_related("schedule", "driver", "product"), pk=trip_id, driver=request.user)
             assigned = Exists(trip_producers(trip).filter(pk=OuterRef("pk")))
-            if trip.schedule_id and trip.schedule.collection_type == "WHEY" and trip.product.active and trip.product.family == "WHEY":
-                scheduled_whey_id = trip.product_id
         context = {
             **self.get_serializer_context(),
             "implicit_milk_id": CollectionProduct.objects.filter(code="leche", active=True).values_list("pk", flat=True).first(),
-            "scheduled_whey_id": scheduled_whey_id,
         }
         producers = Producer.objects.all() if request.query_params.get("include_inactive") == "1" else self.queryset
         catalog = (producers.annotate(assigned_to_trip=assigned)
@@ -366,6 +366,39 @@ class RouteTripViewSet(mixins.RetrieveModelMixin, mixins.ListModelMixin, viewset
             item = requests.first()
         return Response({"status": item.status if item else None, "resolution": item.resolution if item else ""})
 
+    @action(detail=True, methods=["get", "post"], url_path="vehicle-changes")
+    def vehicle_changes(self, request, pk=None):
+        trip = self.get_object()
+        if request.method != "POST":
+            allowed = can_change_vehicle(trip, request.user)
+            vehicles = available_replacements(trip) if allowed else Vehicle.objects.none()
+            inspections = VehicleInspection.objects.filter(
+                driver=request.user, vehicle__in=vehicles, inspected_on=timezone.localdate(),
+            ) if access_for(request.user).allows("inspections") else VehicleInspection.objects.none()
+            return Response({
+                "trip": self.get_serializer(trip).data,
+                "can_change": allowed,
+                "available_vehicles": ReplacementVehicleSerializer(vehicles, many=True).data,
+                "inspections": VehicleInspectionSerializer(inspections, many=True).data,
+                "history": TripVehicleChangeSerializer(
+                    trip.vehicle_changes.select_related("previous_vehicle", "replacement_vehicle"), many=True,
+                ).data,
+            })
+        values = VehicleChangeInputSerializer(data=request.data)
+        values.is_valid(raise_exception=True)
+        try:
+            trip, change, created = change_trip_vehicle(
+                trip=trip, user=request.user, request=request, **values.validated_data,
+            )
+        except VehicleChangeConflict as exc:
+            return Response({"detail": str(exc), "code": "VEHICLE_CHANGE_CONFLICT"}, status=409)
+        except DjangoValidationError as exc:
+            return Response({"detail": exc.messages}, status=400)
+        return Response({
+            "trip": self.get_serializer(trip).data,
+            "change": TripVehicleChangeSerializer(change).data,
+        }, status=201 if created else 200)
+
     @action(detail=True, methods=["post"], url_path="arrival")
     @transaction.atomic
     def arrival(self, request, pk=None):
@@ -374,7 +407,8 @@ class RouteTripViewSet(mixins.RetrieveModelMixin, mixins.ListModelMixin, viewset
         field = serializers.IntegerField(min_value=0, max_value=2147483647, allow_null=True)
         try:
             reading = field.run_validation(request.data.get("odometer_km"))
-            trip = register_arrival(trip=trip, user=request.user, reading=reading, request=request)
+            revision = serializers.IntegerField(min_value=0, allow_null=True).run_validation(request.data.get("vehicle_revision"))
+            trip = register_arrival(trip=trip, user=request.user, reading=reading, expected_vehicle_revision=revision, request=request)
         except DjangoValidationError as exc:
             return Response({"detail": exc.messages}, status=400)
         except serializers.ValidationError as exc:

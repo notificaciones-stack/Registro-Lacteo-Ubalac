@@ -420,9 +420,13 @@ class TripListView(RoleRequiredMixin, ListView):
     paginate_by = 30
 
     def get_queryset(self):
+        from django.db.models import Prefetch
+        from .models import TripVehicleChange
         from .services.dispatch import field_driver
 
-        qs = RouteTrip.objects.select_related("route", "vehicle", "driver", "product", "schedule")
+        qs = RouteTrip.objects.select_related("route", "vehicle", "driver", "product", "schedule").prefetch_related(
+            Prefetch("vehicle_changes", queryset=TripVehicleChange.objects.select_related("previous_vehicle", "replacement_vehicle")),
+        )
         user = self.request.user
         if field_driver(user) or not (user.is_superuser or user.role in MASTER_ROLES or access_for(user).explicit("trips")):
             qs = qs.filter(driver=self.request.user)

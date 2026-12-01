@@ -35,7 +35,9 @@ def submit_collection_incident(*, external_id, user, request, **data):
     if MilkReceipt.objects.filter(external_id=external_id).exists():
         raise CollectionConflict("El identificador ya corresponde a un recibido.")
 
-    producer, product, trip = (data[key] for key in ("producer", "product", "trip"))
+    producer, product = (data[key] for key in ("producer", "product"))
+    trip = RouteTrip.objects.select_for_update().get(pk=data["trip"].pk)
+    data["trip"] = trip
     if trip.driver_id != user.pk:
         raise ValidationError({"trip": "Seleccione un recorrido propio."})
     if not producer.active:
@@ -46,8 +48,13 @@ def submit_collection_incident(*, external_id, user, request, **data):
     cutoff = trip.ended_at or trip_day_cutoff(trip)
     if not trip.started_at <= captured_at <= min(cutoff, timezone.now() + timedelta(minutes=5)):
         raise ValidationError({"collected_at": "La fecha de captura debe estar dentro del recorrido y no puede estar en el futuro."})
+    vehicle, _, _ = trip.vehicle_assignment_at(captured_at)
+    if data.get("vehicle") and data["vehicle"].pk != vehicle.pk:
+        raise ValidationError({"vehicle": "La placa no coincide con el vehículo del recorrido a la hora de la captura."})
+    data["vehicle"] = vehicle
     planned_family = trip.schedule.collection_type if trip.schedule_id else trip.product.family
-    if product.family == planned_family and trip_producers(trip).filter(pk=producer.pk).exists():
+    assigned_to_trip = trip_producers(trip).filter(pk=producer.pk).exists()
+    if product.family == planned_family and assigned_to_trip:
         raise CollectionConflict("El productor está asignado a este recorrido. Registre el recibido por la vía habitual.",
                                  code="PRODUCER_ASSIGNED")
 
@@ -59,7 +66,10 @@ def submit_collection_incident(*, external_id, user, request, **data):
         match_incident(item, user, data)
         return item, False
 
-    ProducerCollectionIncident.objects.create(request=item, producer_route_id=producer.assigned_route_id, **data)
+    ProducerCollectionIncident.objects.create(
+        request=item, producer_route_id=producer.assigned_route_id,
+        producer_outside_schedule=not assigned_to_trip, **data,
+    )
     record_event(actor=user, action=AuditEvent.Action.CREATE, instance=item, changes={
         "kind": "OUTSIDE_ROUTE", "producer": str(producer.pk), "trip": str(trip.pk), "liters": str(data["liters"]),
     }, request=request)
@@ -91,7 +101,7 @@ def approve_collection_incident(incident, *, reviewer, request):
     unit_price, adjustments = terms_at(producer, product, incident.collected_at)
     receipt = save_validated_receipt(
         user=incident.request.requested_by, request=request, audit_actor=reviewer, external_id=incident.request.external_id,
-        producer=producer, product=product, trip=trip, vehicle=trip.vehicle, route=receipt_route(trip, producer.pk),
+        producer=producer, product=product, trip=trip, vehicle=incident.vehicle, route=receipt_route(trip, producer.pk),
         collected_at=incident.collected_at, liters=incident.liters, observations=incident.observations,
         support_type=incident.support_type, payment_method=incident.payment_method, support_number=incident.support_number,
         collection_shift=trip.schedule.shift if trip.schedule_id else "", unit_price=unit_price, adjustments=adjustments,

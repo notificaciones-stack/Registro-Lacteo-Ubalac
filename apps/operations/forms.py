@@ -264,27 +264,25 @@ class TripReopenForm(forms.Form):
 
 
 class WeighbridgeRecordForm(StyledModelForm):
+    measured_liters = forms.DecimalField(
+        label="Litros registrados en báscula", max_digits=14, decimal_places=2, min_value=0,
+        widget=forms.NumberInput(attrs={"step": "0.01", "min": "0"}),
+    )
+
     class Meta:
         model = WeighbridgeRecord
-        fields = ["weighed_at", "scale_ticket", "gross_weight_kg", "tare_weight_kg", "density_kg_l", "tolerance_percent", "laboratory_notes"]
+        fields = ["measured_liters", "weighed_at", "scale_ticket", "tolerance_percent", "laboratory_notes"]
         labels = {
-            "weighed_at": "Fecha y hora del pesaje",
+            "weighed_at": "Fecha y hora de la medición",
             "scale_ticket": "Número de tiquete de báscula",
-            "gross_weight_kg": "Peso bruto (kg)",
-            "tare_weight_kg": "Tara del vehículo (kg)",
-            "density_kg_l": "Densidad del producto (kg/L)",
             "tolerance_percent": "Tolerancia permitida (%)",
             "laboratory_notes": "Observaciones de laboratorio",
         }
         help_texts = {
-            "density_kg_l": "Use la densidad medida por laboratorio. Valor inicial: 1,0300 kg/L.",
             "tolerance_percent": "La diferencia dentro de este porcentaje se considera en tolerancia.",
         }
         widgets = {
             "weighed_at": forms.DateTimeInput(attrs={"type": "datetime-local"}, format="%Y-%m-%dT%H:%M"),
-            "gross_weight_kg": forms.NumberInput(attrs={"step": "0.01", "min": "0.01"}),
-            "tare_weight_kg": forms.NumberInput(attrs={"step": "0.01", "min": "0"}),
-            "density_kg_l": forms.NumberInput(attrs={"step": "0.0001", "min": "0.9000", "max": "1.2000"}),
             "tolerance_percent": forms.NumberInput(attrs={"step": "0.001", "min": "0", "max": "100"}),
             "laboratory_notes": forms.Textarea(attrs={"rows": 4}),
         }
@@ -292,19 +290,10 @@ class WeighbridgeRecordForm(StyledModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["weighed_at"].input_formats = ["%Y-%m-%dT%H:%M"]
-        if not self.is_bound and not self.instance.pk:
-            self.initial["weighed_at"] = timezone.localtime().strftime("%Y-%m-%dT%H:%M")
-
-    def clean(self):
-        values = super().clean()
-        gross = values.get("gross_weight_kg")
-        tare = values.get("tare_weight_kg")
-        density = values.get("density_kg_l")
-        if gross is not None and tare is not None and gross <= tare:
-            self.add_error("gross_weight_kg", "El peso bruto debe ser mayor que la tara.")
-        if density is not None and not (Decimal("0.9000") <= density <= Decimal("1.2000")):
-            self.add_error("density_kg_l", "La densidad debe estar entre 0,9000 y 1,2000 kg/L.")
-        return values
+        if not self.is_bound and self.instance._state.adding:
+            self.initial["weighed_at"] = timezone.localtime()
+        if not self.is_bound and self.instance.measured_liters is None:
+            self.initial["measured_liters"] = self.instance.actual_liters
 
 
 class WeighbridgeCorrectionForm(forms.Form):

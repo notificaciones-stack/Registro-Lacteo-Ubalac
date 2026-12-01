@@ -60,9 +60,14 @@ class ReportFilter(forms.Form):
         trips = visible_trips(user)
         if is_fatigue:
             self.fields.pop('group')
-        for field, label in [('vehicle', 'vehicle__plate'), ('route', 'route__name')]:
-            pairs = trips.order_by(label).values_list(field, label).distinct()
-            self.fields[field].choices = [('', 'Todos')] + [(str(pk), name) for pk, name in pairs]
+        model = FatigueSurvey if is_fatigue else FuelEntry
+        vehicle_pairs = set(trips.order_by().values_list('vehicle_id', 'vehicle__plate').distinct())
+        vehicle_pairs.update(model.objects.filter(trip__in=trips).order_by().values_list('vehicle_id', 'vehicle__plate').distinct())
+        self.fields['vehicle'].choices = [('', 'Todos')] + [
+            (str(pk), plate) for pk, plate in sorted(vehicle_pairs, key=lambda pair: pair[1])
+        ]
+        routes = trips.order_by('route__name').values_list('route_id', 'route__name').distinct()
+        self.fields['route'].choices = [('', 'Todos')] + [(str(pk), name) for pk, name in routes]
         drivers = trips.order_by('driver__first_name', 'driver__last_name', 'driver__username').values_list(
             'driver_id', 'driver__first_name', 'driver__last_name', 'driver__username',
         ).distinct()

@@ -138,10 +138,12 @@ def reopen_trip(*, trip, user, reason: str, request=None):
 
 
 @transaction.atomic
-def register_arrival(*, trip, user, reading, request=None):
+def register_arrival(*, trip, user, reading, expected_vehicle_revision=None, request=None):
     locked = RouteTrip.objects.select_for_update().get(pk=trip.pk)
     if not (locked.driver_id == user.pk or user.is_superuser or user.role in OPERATORS or _module_writer(user, "trips")):
         raise PermissionDenied()
+    if expected_vehicle_revision is not None and locked.vehicle_revision != expected_vehicle_revision:
+        raise ValidationError("La placa del recorrido cambió. Sincronice antes de registrar la llegada.")
     if locked.arrived_at:
         return locked
     if locked.ended_at:
@@ -150,7 +152,7 @@ def register_arrival(*, trip, user, reading, request=None):
         if reading is None:
             raise ValidationError("Indique kilometraje de llegada.")
         from apps.fleet.models import FuelEntry
-        readings = FuelEntry.objects.filter(trip=locked, odometer_km__isnull=False).values_list("odometer_km", flat=True)
+        readings = FuelEntry.objects.filter(trip=locked, vehicle=locked.vehicle, odometer_km__isnull=False).values_list("odometer_km", flat=True)
         minimum = max([locked.inspection.odometer_km or 0 if locked.inspection_id else 0, *readings])
         if reading < minimum:
             raise ValidationError("El kilometraje no puede ser menor a la inspección o a los tanqueos del turno.")

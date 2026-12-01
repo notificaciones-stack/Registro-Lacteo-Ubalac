@@ -100,7 +100,7 @@ class FatigueCreate(RecordCreate):
 
 def fleet_records(model, user):
     records = model.objects.filter(trip__in=visible_trips(user)).select_related(
-        'trip__vehicle', 'trip__route', 'trip__driver', 'trip__schedule',
+        'vehicle', 'trip__route', 'trip__driver', 'trip__schedule',
     )
     if model is FuelEntry:
         records = records.defer('fuel_photo', 'invoice_photo')
@@ -117,9 +117,11 @@ class FleetReport(RoleRequiredMixin, TemplateView):
         if not self.filter.is_valid():
             return qs.none()
         data = self.filter.cleaned_data
-        for name in ('driver', 'vehicle', 'route'):
+        for name in ('driver', 'route'):
             if data.get(name):
                 qs = qs.filter(**{f'trip__{name}_id': data[name]})
+        if data.get('vehicle'):
+            qs = qs.filter(vehicle_id=data['vehicle'])
         date = 'fueled_at' if self.model is FuelEntry else 'created_at'
         if data.get('date_from'):
             qs = qs.filter(**{f'{date}__date__gte': data['date_from']})
@@ -145,7 +147,7 @@ class FleetReport(RoleRequiredMixin, TemplateView):
         context['chart'] = [(d, v) for d, v in sorted(groups.items())]
         context['max_cost'] = max((v['cost'] for v in groups.values()), default=1) or 1
         context['max_gallons'] = max((v['gallons'] for v in groups.values()), default=1) or 1
-        context['vehicles'] = qs.values('trip__vehicle__plate').annotate(gallons=Sum('gallons'), cost=Sum('total_price')).order_by('trip__vehicle__plate')
+        context['vehicles'] = qs.values('vehicle__plate').annotate(gallons=Sum('gallons'), cost=Sum('total_price')).order_by('vehicle__plate')
         context['drivers'] = qs.values('trip__driver__username').annotate(gallons=Sum('gallons'), cost=Sum('total_price')).order_by('trip__driver__username')
         return context
 
@@ -204,7 +206,7 @@ class FuelExport(FleetReport):
             'Tanque lleno', 'Turno', 'Observaciones',
         ], (
             [timezone.localtime(row.fueled_at).replace(tzinfo=None), row.trip.driver.get_full_name() or row.trip.driver.username,
-             row.trip.vehicle.plate, row.trip.route.name, row.gallons, row.total_price, row.odometer_km,
+             row.vehicle.plate, row.trip.route.name, row.gallons, row.total_price, row.odometer_km,
              'Sí' if row.full_tank else 'No', row.trip.schedule.get_shift_display() if row.trip.schedule_id else '', row.observations]
             for row in self.records().iterator()
         ))
@@ -220,7 +222,7 @@ class FatigueExport(FatigueReport):
             'Descanso suficiente', 'Condición de fatiga', 'Compromiso aceptado', 'Requiere seguimiento', 'Observaciones',
         ], (
             [timezone.localtime(row.created_at).replace(tzinfo=None), row.trip.driver.get_full_name() or row.trip.driver.username,
-             row.trip.vehicle.plate, row.trip.route.name, row.trip.schedule.get_shift_display() if row.trip.schedule_id else '',
+             row.vehicle.plate, row.trip.route.name, row.trip.schedule.get_shift_display() if row.trip.schedule_id else '',
              row.sleep_hours, row.sleepy, row.rested, row.fatigue, row.commitment, row.has_risk, row.observations]
             for row in self.records().iterator()
         ))
