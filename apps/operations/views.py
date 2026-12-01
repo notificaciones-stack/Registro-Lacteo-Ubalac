@@ -565,9 +565,17 @@ class WeighbridgeRecordView(RoleRequiredMixin, FormView):
         return super().dispatch(request, *args, **kwargs)
 
     def get_form_kwargs(self):
+        instance = self.record
+        if instance is None:
+            instance = WeighbridgeRecord(
+                trip=self.trip,
+                created_by=self.request.user,
+                updated_by=self.request.user,
+                weighed_at=timezone.now(),
+            )
         return {
             **super().get_form_kwargs(),
-            "instance": self.record or WeighbridgeRecord(trip=self.trip, created_by=self.request.user, updated_by=self.request.user),
+            "instance": instance,
             "trip": self.trip,
         }
 

@@ -39,7 +39,9 @@ def save_weighbridge_draft(*, trip, values, user, request=None):
     if values.get("measured_liters") is None:
         raise ValidationError("Ingrese los litros registrados en báscula.")
     created = record is None
-    record = record or WeighbridgeRecord(trip=trip, created_by=user, updated_by=user)
+    record = record or WeighbridgeRecord(
+        trip=trip, created_by=user, updated_by=user, weighed_at=timezone.now(),
+    )
     for field, value in values.items():
         setattr(record, field, value)
     record.updated_by = user
@@ -65,9 +67,10 @@ def validate_weighbridge(*, record, user, request=None):
     family = trip.product.family
     if family not in {"MILK", "WHEY"}:
         raise ValidationError("El producto del recorrido no permite registrar un pesaje.")
-    receipts = MilkReceipt.objects.select_for_update().filter(
+    receipts = MilkReceipt.objects.filter(
         trip=locked.trip, status=MilkReceipt.Status.CONFIRMED, product__family=family,
     )
+    list(receipts.select_for_update().values_list("pk", flat=True))
     duplicates = receipts.values("producer_id", "product_id").annotate(total=Count("id")).filter(total__gt=1)
     if family == "MILK" and duplicates.exists():
         raise ValidationError("Primero revise las alertas de recibidos repetidos de este recorrido.")
