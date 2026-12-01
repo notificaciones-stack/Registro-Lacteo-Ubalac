@@ -57,7 +57,7 @@ def validate_weighbridge(*, record, user, request=None):
     RouteTrip.objects.select_for_update().get(pk=record.trip_id)
     locked = WeighbridgeRecord.objects.select_for_update(of=("self",)).select_related("trip").get(pk=record.pk)
     if locked.status == WeighbridgeRecord.Status.VALIDATED:
-        raise ValidationError("Este registro ya fue validado.")
+        return locked
     if locked.trip.ended_at is None:
         raise ValidationError("El recorrido debe estar cerrado.")
     if locked.measured_liters is None:
@@ -92,6 +92,7 @@ def validate_weighbridge(*, record, user, request=None):
     revision_number = (locked.revisions.select_for_update().aggregate(last=Max("revision_number"))["last"] or 0) + 1
     WeighbridgeRevision.objects.create(
         record=locked, revision_number=revision_number,
+        density_kg_l=locked.density_kg_l,
         tolerance_percent=locked.tolerance_percent, collected_liters=collected,
         actual_liters=actual, variance_liters=variance, variance_percent=variance_percent,
         result=result, scale_ticket=locked.scale_ticket, laboratory_notes=locked.laboratory_notes,

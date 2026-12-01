@@ -271,8 +271,9 @@ class WeighbridgeRecordForm(StyledModelForm):
 
     class Meta:
         model = WeighbridgeRecord
-        fields = ["measured_liters", "weighed_at", "scale_ticket", "tolerance_percent", "laboratory_notes", "correction_reason"]
+        fields = ["measured_liters", "density_kg_l", "weighed_at", "scale_ticket", "tolerance_percent", "laboratory_notes", "correction_reason"]
         labels = {
+            "density_kg_l": "Densidad de la leche (kg/L)",
             "weighed_at": "Fecha y hora de la medición",
             "scale_ticket": "Número de tiquete de báscula",
             "tolerance_percent": "Tolerancia permitida (%)",
@@ -280,10 +281,12 @@ class WeighbridgeRecordForm(StyledModelForm):
             "correction_reason": "Motivo de corrección",
         }
         help_texts = {
+            "density_kg_l": "Dato de referencia; los litros reales se ingresan directamente y no se recalculan con la densidad.",
             "tolerance_percent": "La diferencia dentro de este porcentaje se considera en tolerancia.",
             "correction_reason": "Obligatorio al modificar un registro ya guardado.",
         }
         widgets = {
+            "density_kg_l": forms.NumberInput(attrs={"step": "0.0001", "min": "0.9000", "max": "1.2000"}),
             "weighed_at": forms.DateTimeInput(attrs={"type": "datetime-local"}, format="%Y-%m-%dT%H:%M"),
             "tolerance_percent": forms.NumberInput(attrs={"step": "0.001", "min": "0", "max": "100"}),
             "laboratory_notes": forms.Textarea(attrs={"rows": 4}),

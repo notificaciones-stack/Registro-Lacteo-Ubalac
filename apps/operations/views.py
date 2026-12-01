@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+from decimal import Decimal
+
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.hashers import check_password
 from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Q, Sum
 from django.http import HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, render
 from django.utils import timezone
@@ -537,7 +539,45 @@ class WeighbridgeRecordView(RoleRequiredMixin, FormView):
         return {**super().get_form_kwargs(), "instance": self.record or WeighbridgeRecord(trip=self.trip, created_by=self.request.user, updated_by=self.request.user)}
 
     def get_context_data(self, **kwargs):
-        return {**super().get_context_data(**kwargs), "trip": self.trip, "record": self.record, "revisions": self.record.revisions.select_related("validated_by") if self.record else [], "received_products": list(self.trip.receipts.filter(status="CONFIRMED").order_by("product__name").values_list("product__name", flat=True).distinct())}
+        context = super().get_context_data(**kwargs)
+        confirmed = self.trip.receipts.filter(status=MilkReceipt.Status.CONFIRMED)
+        totals = confirmed.aggregate(
+            total_liters=Sum("liters"),
+            milk_liters=Sum("liters", filter=Q(product__family="MILK")),
+            whey_liters=Sum("liters", filter=Q(product__family="WHEY")),
+            receipt_count=Count("pk"),
+            producer_count=Count("producer_id", distinct=True),
+            milk_receipt_count=Count("pk", filter=Q(product__family="MILK")),
+        )
+        milk_liters = totals["milk_liters"] or Decimal("0")
+        measured_liters = self.record.measured_liters if self.record else None
+        if self.record and measured_liters is None:
+            measured_liters = self.record.actual_liters
+        difference_liters = measured_liters - milk_liters if measured_liters is not None else None
+        comparison_status = ""
+        if difference_liters is not None:
+            tolerance_liters = milk_liters * self.record.tolerance_percent / Decimal("100")
+            comparison_status = (
+                "Fuera de tolerancia" if abs(difference_liters) > tolerance_liters
+                else "Dentro de tolerancia"
+            )
+        context.update(
+            trip=self.trip,
+            record=self.record,
+            revisions=self.record.revisions.select_related("validated_by") if self.record else [],
+            received_products=list(confirmed.order_by("product__name").values_list("product__name", flat=True).distinct()),
+            milk_liters=milk_liters,
+            whey_liters=totals["whey_liters"] or Decimal("0"),
+            total_received_liters=totals["total_liters"] or Decimal("0"),
+            confirmed_receipt_count=totals["receipt_count"],
+            confirmed_producer_count=totals["producer_count"],
+            milk_receipt_count=totals["milk_receipt_count"],
+            measured_liters=measured_liters,
+            difference_liters=difference_liters,
+            difference_amount=abs(difference_liters) if difference_liters is not None else None,
+            comparison_status=comparison_status,
+        )
+        return context
 
     def form_valid(self, form):
         try:
@@ -554,12 +594,16 @@ class WeighbridgeValidateView(RoleRequiredMixin, View):
 
     def post(self, request, pk):
         record = get_object_or_404(WeighbridgeRecord, pk=pk)
+        already_validated = record.status == WeighbridgeRecord.Status.VALIDATED
         try:
             validate_weighbridge(record=record, user=request.user, request=request)
         except ValidationError as exc:
             messages.error(request, "; ".join(exc.messages))
         else:
-            messages.success(request, "Registro actualizado. Los informes ya utilizan los litros reales.")
+            if already_validated:
+                messages.info(request, "Este registro ya estaba aprobado; no se creó una revisión duplicada.")
+            else:
+                messages.success(request, "Registro aprobado. Los informes ya utilizan los litros reales.")
         return HttpResponseRedirect(reverse("operations:weighbridge_record", kwargs={"trip_id": record.trip_id}))
 
 

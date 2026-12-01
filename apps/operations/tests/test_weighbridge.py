@@ -10,7 +10,7 @@ from apps.accounts.models import User
 from apps.dashboard.reports import report_data
 from apps.operations.models import CollectionProduct, Route, RouteTrip, WeighbridgeRecord
 from apps.operations.services import create_receipt
-from apps.operations.services.weighbridge import reopen_weighbridge, save_weighbridge_draft
+from apps.operations.services.weighbridge import reopen_weighbridge, save_weighbridge_draft, validate_weighbridge
 from .factories import make_producer, make_user, make_vehicle
 
 
@@ -40,7 +40,7 @@ class WeighbridgeTests(TestCase):
     def draft(self):
         return save_weighbridge_draft(
             trip=self.trip,
-            values={"measured_liters": Decimal("1000.00"), "weighed_at": timezone.now(), "scale_ticket": "BAS-001", "tolerance_percent": Decimal("0.500"), "laboratory_notes": "Muestra conforme"},
+            values={"measured_liters": Decimal("1000.00"), "density_kg_l": Decimal("1.0300"), "weighed_at": timezone.now(), "scale_ticket": "BAS-001", "tolerance_percent": Decimal("0.500"), "laboratory_notes": "Muestra conforme"},
             user=self.lab,
         )
 
@@ -49,6 +49,9 @@ class WeighbridgeTests(TestCase):
         self.assertEqual(record.actual_liters, Decimal("1000.00"))
         self.assertEqual(record.variance_liters, Decimal("50.00"))
         self.assertEqual(record.result, WeighbridgeRecord.Result.GAIN)
+        self.assertEqual(record.revisions.count(), 1)
+        self.assertEqual(record.revisions.get().density_kg_l, Decimal("1.0300"))
+        validate_weighbridge(record=record, user=self.lab)
         self.assertEqual(record.revisions.count(), 1)
         data = report_data({"start": timezone.localdate(), "end": timezone.localdate()})
         self.assertEqual(data["total_liters"], Decimal("1000.00"))
@@ -59,6 +62,11 @@ class WeighbridgeTests(TestCase):
         page = self.client.get(reverse("operations:weighbridge_record", kwargs={"trip_id": self.trip.pk}))
         self.assertContains(page, "Litros reales")
         self.assertContains(page, "1000,00")
+        self.assertContains(page, "Ficha técnica del recorrido")
+        self.assertContains(page, "Leche recolectada")
+        self.assertContains(page, "Sobrante informativo")
+        self.assertContains(page, "no bloquea la aprobación")
+        self.assertContains(page, "1.0300")
         self.assertNotContains(page, "Peso bruto")
         self.assertNotContains(page, "Tara")
 
@@ -68,6 +76,7 @@ class WeighbridgeTests(TestCase):
             reverse("operations:weighbridge_record", kwargs={"trip_id": self.trip.pk}),
             {
                 "measured_liters": "1000.00",
+                "density_kg_l": "1.0300",
                 "weighed_at": timezone.localtime().strftime("%Y-%m-%dT%H:%M"),
                 "scale_ticket": "BAS-002",
                 "tolerance_percent": "0.500",
@@ -78,6 +87,10 @@ class WeighbridgeTests(TestCase):
         record = WeighbridgeRecord.objects.get(trip=self.trip)
         self.assertEqual(record.status, WeighbridgeRecord.Status.VALIDATED)
         self.assertEqual(record.actual_liters, Decimal("1000.00"))
+        self.assertEqual(record.density_kg_l, Decimal("1.0300"))
+        validation_response = self.client.post(reverse("operations:weighbridge_validate", kwargs={"pk": record.pk}))
+        self.assertEqual(validation_response.status_code, 302)
+        self.assertEqual(record.revisions.count(), 1)
         page = self.client.get(reverse("operations:weighbridge_record", kwargs={"trip_id": self.trip.pk}))
         self.assertContains(page, "Motivo de corrección")
         correction = self.client.post(
