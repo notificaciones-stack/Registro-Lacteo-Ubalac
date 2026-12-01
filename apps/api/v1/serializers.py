@@ -1,11 +1,40 @@
+from decimal import Decimal
+
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
-from apps.operations.models import CollectionProduct, VehicleInspection, MilkReceipt, Producer, ProducerRequest, Route, RouteTrip, RouteSchedule, Vehicle
+from apps.operations.models import CollectionProduct, VehicleInspection, MilkReceipt, Producer, ProducerCollectionIncident, ProducerRequest, Route, RouteTrip, RouteSchedule, Vehicle
+from apps.operations.services import create_receipt
+
+
+class CollectionCaptureSerializer(serializers.ModelSerializer):
+    external_id = serializers.UUIDField()
+    liters = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"))
+
+    class Meta:
+        model = ProducerCollectionIncident
+        fields = ["external_id", "producer", "product", "trip", "collected_at", "liters", "observations", "support_type", "payment_method", "support_number"]
+        extra_kwargs = {name: {"default": ""} for name in ("observations", "support_type", "payment_method", "support_number")}
+
+
+class CollectionIncidentSerializer(serializers.ModelSerializer):
+    vehicle = serializers.UUIDField(source="trip.vehicle_id", read_only=True)
+    route = serializers.UUIDField(source="trip.route_id", read_only=True)
+    receipt_number = serializers.CharField(source="receipt.internal_number", read_only=True, allow_null=True)
+
+    class Meta:
+        model = ProducerCollectionIncident
+        fields = ["producer", "producer_route", "product", "trip", "vehicle", "route", "collected_at", "liters",
+                  "observations", "support_type", "payment_method", "support_number", "receipt", "receipt_number"]
 
 
 class ProducerRequestSerializer(serializers.ModelSerializer):
     external_id = serializers.UUIDField(validators=[])
+    kind = serializers.SerializerMethodField()
+    collection = CollectionIncidentSerializer(source="collection_incident", read_only=True, allow_null=True)
+
+    def get_kind(self, obj):
+        return "OUTSIDE_ROUTE" if hasattr(obj, "collection_incident") else "NEW_PRODUCER"
 
     def validate(self, attrs):
         category = attrs.get("fiscal_category", "SUPPORT")
@@ -22,9 +51,20 @@ class ProducerRequestSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ProducerRequest
-        fields = ["id", "external_id", "name", "fiscal_category", "document_type", "requested_products", "document_number", "farm_name", "phone", "municipality", "village", "notes", "email_status", "emailed_at", "created_at", "review_status", "review_reason", "resolved_producer"]
+        fields = ["id", "external_id", "kind", "collection", "name", "fiscal_category", "document_type", "requested_products", "document_number", "farm_name", "phone", "municipality", "village", "notes", "email_status", "emailed_at", "created_at", "review_status", "review_reason", "resolved_producer"]
         read_only_fields = ["id", "email_status", "emailed_at", "created_at", "review_status", "review_reason", "resolved_producer"]
-from apps.operations.services import create_receipt
+
+
+class CollectionProducerSerializer(serializers.ModelSerializer):
+    assigned_to_trip = serializers.BooleanField(read_only=True)
+    requires_review = serializers.SerializerMethodField()
+
+    def get_requires_review(self, obj):
+        return not obj.assigned_to_trip
+
+    class Meta:
+        model = Producer
+        fields = ["id", "name", "farm_name", "municipality", "village", "assigned_route", "assigned_to_trip", "requires_review"]
 
 
 class ProducerSerializer(serializers.ModelSerializer):

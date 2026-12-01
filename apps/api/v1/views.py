@@ -4,11 +4,14 @@ from django.conf import settings
 from django.core.mail import send_mail
 from django.contrib.auth.models import update_last_login
 from django.db import connection, transaction
+from django.db.models import Exists, OuterRef
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import serializers, mixins, status, viewsets
 from rest_framework.authtoken.models import Token
 from rest_framework.authtoken.serializers import AuthTokenSerializer
 from rest_framework.decorators import action
+from rest_framework.filters import SearchFilter
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -20,24 +23,31 @@ from apps.accounts.module_access import MODULES, EDIT, VIEW, access_for
 from apps.operations.services.dispatch import PRODUCT_CODES, field_driver, runnable_plans
 from apps.operations.models import MilkReceipt, Producer, ProducerRequest, Route, RouteTrip, RouteSchedule, Vehicle
 from apps.operations.assignments import driver_profile
+from apps.operations.services.collection_incidents import CollectionConflict, submit_collection_incident
+from apps.operations.services.documents import trip_producers
 from apps.operations.services.trips import auto_close_expired_trips, close_trip, start_trip
 
 from .permissions import RoleWritePermission
 from .serializers import MilkReceiptSerializer, ProducerRequestSerializer, ProducerSerializer, RouteSerializer, RouteScheduleSerializer, RouteTripSerializer, VehicleSerializer
-from .serializers import ProductSerializer, VehicleInspectionSerializer
+from .serializers import CollectionCaptureSerializer, CollectionProducerSerializer, ProductSerializer, VehicleInspectionSerializer
 from apps.operations.models import CollectionProduct, VehicleInspection
 
 
-class ProducerRequestViewSet(mixins.ListModelMixin, mixins.CreateModelMixin, viewsets.GenericViewSet):
+class ProducerRequestViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.CreateModelMixin, viewsets.GenericViewSet):
     serializer_class = ProducerRequestSerializer
     permission_classes = [RoleWritePermission]
     write_roles = {User.Role.DRIVER, User.Role.COLLECTOR}
-    queryset = ProducerRequest.objects.all()
+    queryset = ProducerRequest.objects.select_related("collection_incident__trip", "collection_incident__receipt").order_by("-created_at", "-pk")
 
     def get_queryset(self):
-        if self.request.user.is_superuser or self.request.user.role in {User.Role.ADMIN, User.Role.SUPERVISOR, User.Role.ACCOUNTING}:
-            return super().get_queryset()
-        return super().get_queryset().filter(requested_by=self.request.user)
+        qs = super().get_queryset()
+        if not self.request.user.is_superuser and self.request.user.role not in {User.Role.ADMIN, User.Role.SUPERVISOR, User.Role.ACCOUNTING}:
+            qs = qs.filter(requested_by=self.request.user)
+        if self.action == "list":
+            kind = self.request.query_params.get("kind", "NEW_PRODUCER")
+            if kind in {"NEW_PRODUCER", "OUTSIDE_ROUTE"}:
+                qs = qs.filter(collection_incident__isnull=kind == "NEW_PRODUCER")
+        return qs
 
     def create(self, request):
         from apps.operations.services.notifications import enqueue_notification
@@ -47,12 +57,28 @@ class ProducerRequestViewSet(mixins.ListModelMixin, mixins.CreateModelMixin, vie
         external_id = values.pop("external_id")
         with transaction.atomic():
             item, created = ProducerRequest.objects.get_or_create(external_id=external_id, defaults={"requested_by": request.user, **values})
-            if item.requested_by_id != request.user.pk:
+            if item.requested_by_id != request.user.pk or hasattr(item, "collection_incident"):
                 return Response({"detail": "Identificador ya registrado por otro usuario."}, status=409)
             if created:
                 enqueue_notification(key=f"producer-request:{item.external_id}", subject="UBALAC · Solicitud de productor",
                     body=f"Solicitud {item.pk}. Revísela en la bandeja de productores de UBALAC.",
                     recipients=settings.ACCOUNTING_NOTIFICATION_EMAILS)
+        item.refresh_from_db()
+        return Response(self.get_serializer(item).data, status=201 if created else 200)
+
+    @action(detail=False, methods=["post"], url_path="collection")
+    def collection(self, request):
+        access = access_for(request.user)
+        if not field_driver(request.user) or (access.explicit("receipts") and not access.allows("receipts", EDIT)):
+            return Response({"detail": "No tiene permiso para registrar una recolección."}, status=403)
+        serializer = CollectionCaptureSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            item, created = submit_collection_incident(user=request.user, request=request, **serializer.validated_data)
+        except CollectionConflict as exc:
+            return Response({"detail": str(exc), "code": exc.code}, status=409)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.message_dict if hasattr(exc, "message_dict") else exc.messages)
         item.refresh_from_db()
         return Response(self.get_serializer(item).data, status=201 if created else 200)
 
@@ -164,6 +190,21 @@ class ProducerViewSet(viewsets.ReadOnlyModelViewSet):
             from django.db.models import Q
             return self.queryset.filter(Q(route_schedules__in=plans) | Q(route_schedules__execution__in=active)).distinct()
         return self.queryset
+
+    @action(detail=False, methods=["get"], url_path="collection", filter_backends=[SearchFilter],
+            search_fields=["name", "farm_name", "municipality", "village"], serializer_class=CollectionProducerSerializer)
+    def collection(self, request):
+        if not field_driver(request.user):
+            return Response({"detail": "Disponible solo para conductores y recolectores."}, status=403)
+        trip_id = serializers.UUIDField().run_validation(request.query_params.get("trip"))
+        trip = get_object_or_404(RouteTrip.objects.select_related("schedule", "driver"), pk=trip_id, driver=request.user)
+        assigned = trip_producers(trip).filter(pk=OuterRef("pk"))
+        catalog = self.queryset.annotate(assigned_to_trip=Exists(assigned)).order_by("-assigned_to_trip", "name", "pk")
+        catalog = self.filter_queryset(catalog)
+        page = self.paginate_queryset(catalog)
+        if page is not None:
+            return self.get_paginated_response(self.get_serializer(page, many=True).data)
+        return Response(self.get_serializer(catalog, many=True).data)
 
 
 class VehicleViewSet(viewsets.ReadOnlyModelViewSet):
@@ -374,6 +415,9 @@ class MilkReceiptViewSet(viewsets.ModelViewSet):
                 if changed:
                     return Response({"detail": "El identificador corresponde a un recibido con datos diferentes."}, status=409)
                 return Response(self.get_serializer(existing).data, status=status.HTTP_200_OK)
+            if ProducerRequest.objects.filter(external_id=external_id, collection_incident__isnull=False).exists():
+                return Response({"detail": "El identificador corresponde a una solicitud de recolección.",
+                                 "code": "COLLECTION_REQUEST_EXISTS"}, status=409)
         return super().create(request, *args, **kwargs)
 
     @action(detail=True, methods=["get"], url_path="voucher")

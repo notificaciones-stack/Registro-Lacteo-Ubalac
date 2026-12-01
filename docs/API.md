@@ -23,11 +23,14 @@ Si el administrador configuró un ID de equipo para el conductor, incluya `X-Dev
 ## Catálogos
 
 - `GET /api/v1/producers/`
+- `GET /api/v1/producers/collection/?trip=<uuid>&search=<texto>` (selector para registrar recolecciones)
 - `GET /api/v1/vehicles/`
 - `GET /api/v1/routes/`
 - `GET /api/v1/route-trips/` (recorridos propios para conductor y recolector; todos para administración)
 
 Para conductores y recolectores, los catálogos operativos se filtran por el plan del día y el recorrido en curso. Las fechas futuras se consultan en Programaciones; no habilitan el inicio hoy. Sin un plan operativo, los catálogos del día quedan vacíos.
+
+El selector de recolecciones devuelve todos los productores activos para un recorrido del usuario autenticado. Devuelve antes los que tienen `assigned_to_trip: true`, y marca los demás con `requires_review: true`. La respuesta paginada usa `count`, `next`, `previous` y `results`. Conserve el orden del servidor y siga `next` para consultar más resultados. `search` permite buscar por nombre, finca, municipio o vereda. Para los recorridos antiguos sin programación, la prioridad se basa en las asignaciones del conductor.
 
 Para abrir un recorrido, publique el turno con la placa vinculada a su ruta y conductor y registre la inspección apta de la placa. Use `POST /api/v1/route-trips/` con `{"schedule":"<uuid-plan>","route":"<uuid>","vehicle":"<uuid>","product":"<uuid>","inspection":"<uuid>"}`. El servidor verifica fecha, relaciones y disponibilidad. Los recibidos del recorrido se limitan a sus productores y producto. Cierre mediante `POST /api/v1/route-trips/<uuid>/close/` después de sincronizar la encuesta de fatiga.
 
@@ -54,6 +57,16 @@ Authorization: Token <token>
 - Reintento del mismo UUID por el mismo usuario: HTTP `200` y el registro existente. Si otro usuario lo registró, HTTP `409`.
 - Roles de escritura: administrador, supervisor, recolector y conductor.
 - El servidor define origen, estado, usuario y consecutivo.
+
+### Recolección fuera de programación
+
+Si el productor tiene `requires_review: true`, use `POST /api/v1/producer-requests/collection/` con `external_id`, `producer`, `trip`, `product`, `collected_at` y `liters`. Todos los identificadores son UUID. Envíe el producto del recorrido y la fecha original con zona horaria. Los campos `observations`, `support_type`, `payment_method` y `support_number` son opcionales. El servidor toma la ruta y la placa del recorrido.
+
+- `201` devuelve una solicitud `kind: OUTSIDE_ROUTE`, con `review_status: PENDING` y la captura en `collection`. Muestre «Pendiente de aprobación» y conserve el `id` de la solicitud. `collection.receipt` será `null` mientras no exista un recibido confirmado.
+- `200` devuelve la solicitud existente al reenviar el mismo `external_id` con la misma captura. `409` con `code: EXTERNAL_ID_CONFLICT` indica que el identificador corresponde a otros datos. `409` con `code: PRODUCER_ASSIGNED` indica que el productor ya está en el recorrido y se debe actualizar el catálogo.
+- Consulte el estado con `GET /api/v1/producer-requests/<id>/` o `GET /api/v1/producer-requests/?kind=OUTSIDE_ROUTE`. Sin `kind`, el listado devuelve las solicitudes de alta. Los estados son `PENDING`, `NEEDS_INFO`, `APPROVED` y `REJECTED`.
+- La aprobación en **Solicitudes de productores** crea el recibido del conductor original. Con `APPROVED`, use `collection.receipt` en `GET /api/v1/receipts/<uuid>/voucher/`. Reserve la impresión del comprobante oficial para ese momento.
+- Para un productor que todavía no existe en el maestro, sigue disponible `POST /api/v1/producer-requests/` para solicitar el alta del productor.
 
 ## Datos del comprobante
 

@@ -8,7 +8,7 @@ from django.utils import timezone
 from apps.accounts.models import User
 from apps.auditlog.models import AuditEvent
 from apps.auditlog.services import record_event
-from ..models import MilkReceipt, WeighbridgeRecord, WeighbridgeRevision
+from ..models import MilkReceipt, RouteTrip, WeighbridgeRecord, WeighbridgeRevision
 
 
 LAB_ROLES = {User.Role.ADMIN, User.Role.SUPERVISOR, User.Role.LABORATORY}
@@ -48,7 +48,8 @@ def save_weighbridge_draft(*, trip, values, user, request=None):
 def validate_weighbridge(*, record, user, request=None):
     if not _allowed(user, LAB_ROLES):
         raise PermissionDenied("No tiene permiso para validar la báscula.")
-    locked = WeighbridgeRecord.objects.select_for_update().select_related("trip").get(pk=record.pk)
+    RouteTrip.objects.select_for_update().get(pk=record.trip_id)
+    locked = WeighbridgeRecord.objects.select_for_update(of=("self",)).select_related("trip").get(pk=record.pk)
     if locked.status == WeighbridgeRecord.Status.VALIDATED:
         raise ValidationError("Este registro ya fue validado.")
     if locked.trip.ended_at is None:

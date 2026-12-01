@@ -609,6 +609,24 @@ class MilkReceipt(UUIDTimeStampedModel):
         return self.internal_number or str(self.external_id)
 
 
+class ProducerCollectionIncident(UUIDTimeStampedModel):
+    request = models.OneToOneField(ProducerRequest, on_delete=models.CASCADE, related_name="collection_incident")
+    producer = models.ForeignKey(Producer, on_delete=models.PROTECT)
+    producer_route = models.ForeignKey(Route, on_delete=models.PROTECT, null=True, blank=True)
+    trip = models.ForeignKey(RouteTrip, on_delete=models.PROTECT)
+    product = models.ForeignKey(CollectionProduct, on_delete=models.PROTECT)
+    collected_at = models.DateTimeField()
+    liters = models.DecimalField(max_digits=12, decimal_places=2)
+    observations = models.TextField(max_length=1000, blank=True)
+    support_type = models.CharField(max_length=80, blank=True)
+    payment_method = models.CharField(max_length=80, blank=True)
+    support_number = models.CharField(max_length=80, blank=True)
+    receipt = models.OneToOneField(MilkReceipt, on_delete=models.PROTECT, null=True, blank=True)
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=Q(liters__gt=0), name="collection_incident_liters_gt_zero")]
+
+
 class VehicleInspection(UUIDTimeStampedModel):
     class Condition(models.TextChoices):
         OK = "OK", "Conforme"

@@ -2,6 +2,7 @@ from django import forms
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -13,6 +14,7 @@ from apps.auditlog.services import record_event
 from .models import (CollectionProduct, FinancialClose, PeriodPrice, PricePeriod,
                      Producer, ProducerProduct, ProducerRequest, RouteTrip)
 from .services.bulk import make_sheet, workbook_response
+from .services.collection_incidents import approve_collection_incident
 from .services.financial_close import freeze_period, export_close, adjustments_for
 from .services.trips import register_arrival
 
@@ -27,16 +29,22 @@ class ResolveProducer(forms.Form):
     producer = forms.ModelChoiceField(label="Vincular a un productor existente (opcional)", queryset=Producer.objects.filter(active=True), required=False)
     reason = forms.CharField(label="Motivo", min_length=8, max_length=1000)
 
+    def __init__(self, *args, collection=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        if collection:
+            self.fields.pop("producer")
+
 
 @login_required
 def producer_requests(request, pk=None):
     require(request, "producer_requests")
     may_review = access_for(request.user).allows("producer_requests", EDIT) and request.user.role not in {"DRIVER", "COLLECTOR"}
-    rows = ProducerRequest.objects.select_related("requested_by", "resolved_producer", "reviewed_by")
+    rows = ProducerRequest.objects.select_related("requested_by", "resolved_producer", "reviewed_by", "collection_incident").order_by("-created_at", "-pk")
     if request.user.role in {"DRIVER", "COLLECTOR"} and not request.user.is_superuser:
         rows = rows.filter(requested_by=request.user)
     item = get_object_or_404(rows, pk=pk) if pk else None
-    form = ResolveProducer(request.POST if request.method == "POST" else None) if item and may_review else None
+    incident = getattr(item, "collection_incident", None)
+    form = ResolveProducer(request.POST if request.method == "POST" else None, collection=bool(incident)) if item and may_review else None
     if request.method == "POST":
         if not form:
             raise PermissionDenied()
@@ -48,8 +56,13 @@ def producer_requests(request, pk=None):
                         raise ValidationError("La solicitud ya fue resuelta.")
                     decision = form.cleaned_data["review_status"]
                     target = None
+                    receipt = None
                     if decision == ProducerRequest.Review.APPROVED:
-                        target = form.cleaned_data["producer"]
+                        if incident:
+                            receipt = approve_collection_incident(item.collection_incident, reviewer=request.user, request=request)
+                            target = receipt.producer
+                        else:
+                            target = form.cleaned_data["producer"]
                         if target is None:
                             fields = ("name", "fiscal_category", "document_type", "document_number", "farm_name", "phone", "municipality", "village", "notes")
                             target = Producer(**{name: getattr(item, name) for name in fields})
@@ -61,7 +74,7 @@ def producer_requests(request, pk=None):
                             target.full_clean()
                             target.save()
                             ProducerProduct.objects.bulk_create([ProducerProduct(producer=target, product=p) for p in products])
-                    elif form.cleaned_data["producer"]:
+                    elif form.cleaned_data.get("producer"):
                         raise ValidationError("Solo se puede vincular un productor al aprobar.")
                     item.review_status = decision
                     item.review_reason = form.cleaned_data["reason"]
@@ -69,14 +82,28 @@ def producer_requests(request, pk=None):
                     item.reviewed_at = timezone.now()
                     item.resolved_producer = target
                     item.save()
-                    record_event(actor=request.user, action=AuditEvent.Action.UPDATE, instance=item, changes={"status": decision, "reason": item.review_reason, "producer": str(target.pk) if target else None}, request=request)
+                    record_event(actor=request.user, action=AuditEvent.Action.UPDATE, instance=item, changes={
+                        "status": decision, "reason": item.review_reason, "producer": str(target.pk) if target else None,
+                        "receipt": str(receipt.pk) if receipt else None,
+                    }, request=request)
                 return redirect("operations:producer_request_detail", pk=item.pk)
-            except (ValidationError, IntegrityError) as exc:
-                form.add_error(None, exc.messages if isinstance(exc, ValidationError) else "Hay un documento que ya está registrado. Vincule al productor existente.")
+            except ValidationError as exc:
+                form.add_error(None, exc.messages)
+            except IntegrityError:
+                text = ("Ya existe un recibido con este identificador. Revise la captura."
+                        if incident else "Hay un documento que ya está registrado. Vincule al productor existente.")
+                form.add_error(None, text)
     selected = request.GET.get("status")
     if selected in ProducerRequest.Review.values:
         rows = rows.filter(review_status=selected)
-    return render(request, "operations/business_requests.html", {"rows": rows[:200], "item": item, "form": form, "statuses": ProducerRequest.Review.choices})
+    kind = request.GET.get("kind")
+    if kind in {"NEW_PRODUCER", "OUTSIDE_ROUTE"}:
+        rows = rows.filter(collection_incident__isnull=kind == "NEW_PRODUCER")
+    page = Paginator(rows, 30).get_page(request.GET.get("page"))
+    return render(request, "operations/business_requests.html", {
+        "page_obj": page, "item": item, "incident": incident, "form": form,
+        "statuses": ProducerRequest.Review.choices, "selected_status": selected, "selected_kind": kind,
+    })
 
 
 class PeriodForm(forms.ModelForm):

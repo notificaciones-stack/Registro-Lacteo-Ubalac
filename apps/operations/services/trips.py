@@ -83,7 +83,8 @@ def start_trip(*, user, route, vehicle, product=None, inspection=None, schedule_
         inspection.full_clean()
     try:
         with transaction.atomic():
-            trip = RouteTrip.objects.create(route=route, vehicle=vehicle, driver=user, product=product, inspection=inspection, schedule=plan, tracks_odometer=vehicle.tracks_odometer)
+            trip = RouteTrip.objects.create(route=route, vehicle=vehicle, driver=user, product=product, inspection=inspection,
+                                            schedule=plan, tracks_odometer=vehicle.tracks_odometer, started_at=timezone.now())
     except IntegrityError:
         raise ValidationError("Ya existe un recorrido abierto para este conductor o vehículo.") from None
     record_event(actor=user, action=AuditEvent.Action.CREATE, instance=trip, changes={"route": route.name, "vehicle": vehicle.plate, "started_at": trip.started_at.isoformat()}, request=request)
