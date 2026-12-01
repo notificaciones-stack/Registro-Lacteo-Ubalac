@@ -10,6 +10,7 @@ class FleetForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.fields['trip'].queryset = visible_trips(user)
         self.fields['trip'].label = 'Recorrido (conductor, vehículo y ruta vinculados)'
+        self.fields['trip'].empty_label = 'Seleccione un recorrido'
 
 
 class FuelForm(FleetForm):
@@ -41,7 +42,10 @@ class FatigueForm(FleetForm):
     class Meta:
         model = FatigueSurvey
         fields = ['external_id', 'trip', 'sleep_hours', 'sleepy', 'rested', 'fatigue', 'observations', 'commitment']
-        widgets = {key: forms.RadioSelect(choices=[(True, 'Sí'), (False, 'No')]) for key in ['sleepy', 'rested', 'fatigue']}
+        widgets = {
+            **{key: forms.RadioSelect(choices=[(True, 'Sí'), (False, 'No')]) for key in ('sleepy', 'rested', 'fatigue')},
+            'observations': forms.Textarea(attrs={'rows': 3}),
+        }
 
 
 class ReportFilter(forms.Form):
@@ -51,12 +55,20 @@ class ReportFilter(forms.Form):
     driver = forms.ChoiceField(label='Conductor', required=False)
     route = forms.ChoiceField(label='Ruta', required=False)
     group = forms.ChoiceField(label='Agrupar', choices=[('day', 'Día'), ('week', 'Semana'), ('month', 'Mes')], required=False)
-    def __init__(self, *args, user, **kwargs):
+    def __init__(self, *args, user, is_fatigue=False, **kwargs):
         super().__init__(*args, **kwargs)
         trips = visible_trips(user)
-        for field, label in [('vehicle', 'vehicle__plate'), ('driver', 'driver__username'), ('route', 'route__name')]:
+        if is_fatigue:
+            self.fields.pop('group')
+        for field, label in [('vehicle', 'vehicle__plate'), ('route', 'route__name')]:
             pairs = trips.order_by(label).values_list(field, label).distinct()
             self.fields[field].choices = [('', 'Todos')] + [(str(pk), name) for pk, name in pairs]
+        drivers = trips.order_by('driver__first_name', 'driver__last_name', 'driver__username').values_list(
+            'driver_id', 'driver__first_name', 'driver__last_name', 'driver__username',
+        ).distinct()
+        self.fields['driver'].choices = [('', 'Todos')] + [
+            (str(pk), f'{first} {last}'.strip() or username) for pk, first, last, username in drivers
+        ]
     def clean(self):
         data = super().clean()
         if data.get('date_from') and data.get('date_to') and data['date_from'] > data['date_to']:

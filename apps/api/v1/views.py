@@ -4,7 +4,7 @@ from django.conf import settings
 from django.core.mail import send_mail
 from django.contrib.auth.models import update_last_login
 from django.db import connection, transaction
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, OuterRef, Value
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import serializers, mixins, status, viewsets
@@ -12,6 +12,7 @@ from rest_framework.authtoken.models import Token
 from rest_framework.authtoken.serializers import AuthTokenSerializer
 from rest_framework.decorators import action
 from rest_framework.filters import SearchFilter
+from rest_framework.pagination import PageNumberPagination
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -37,7 +38,7 @@ class ProducerRequestViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, m
     serializer_class = ProducerRequestSerializer
     permission_classes = [RoleWritePermission]
     write_roles = {User.Role.DRIVER, User.Role.COLLECTOR}
-    queryset = ProducerRequest.objects.select_related("collection_incident__trip", "collection_incident__receipt").order_by("-created_at", "-pk")
+    queryset = ProducerRequest.objects.select_related("collection_incident__trip", "collection_incident__product", "collection_incident__receipt").order_by("-created_at", "-pk")
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -47,6 +48,9 @@ class ProducerRequestViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, m
             kind = self.request.query_params.get("kind", "NEW_PRODUCER")
             if kind in {"NEW_PRODUCER", "OUTSIDE_ROUTE"}:
                 qs = qs.filter(collection_incident__isnull=kind == "NEW_PRODUCER")
+            if kind == "OUTSIDE_ROUTE" and "collected_on" in self.request.query_params:
+                date = serializers.DateField().run_validation(self.request.query_params["collected_on"])
+                qs = qs.filter(collection_incident__collected_at__date=date)
         return qs
 
     def create(self, request):
@@ -176,6 +180,11 @@ class SecureTokenView(APIView):
         )
 
 
+class CollectionProducerPagination(PageNumberPagination):
+    page_size_query_param = "page_size"
+    max_page_size = 250
+
+
 class ProducerViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = ProducerSerializer
     permission_classes = [RoleWritePermission]
@@ -192,19 +201,33 @@ class ProducerViewSet(viewsets.ReadOnlyModelViewSet):
         return self.queryset
 
     @action(detail=False, methods=["get"], url_path="collection", filter_backends=[SearchFilter],
-            search_fields=["name", "farm_name", "municipality", "village"], serializer_class=CollectionProducerSerializer)
+            search_fields=["name", "farm_name", "municipality", "village"], serializer_class=CollectionProducerSerializer,
+            pagination_class=CollectionProducerPagination)
     def collection(self, request):
         if not field_driver(request.user):
             return Response({"detail": "Disponible solo para conductores y recolectores."}, status=403)
-        trip_id = serializers.UUIDField().run_validation(request.query_params.get("trip"))
-        trip = get_object_or_404(RouteTrip.objects.select_related("schedule", "driver"), pk=trip_id, driver=request.user)
-        assigned = trip_producers(trip).filter(pk=OuterRef("pk"))
-        catalog = self.queryset.annotate(assigned_to_trip=Exists(assigned)).order_by("-assigned_to_trip", "name", "pk")
+        trip_param = request.query_params.get("trip")
+        assigned = Value(False)
+        scheduled_whey_id = None
+        if trip_param is not None or request.query_params.get("scope") != "directory":
+            trip_id = serializers.UUIDField().run_validation(trip_param)
+            trip = get_object_or_404(RouteTrip.objects.select_related("schedule", "driver", "product"), pk=trip_id, driver=request.user)
+            assigned = Exists(trip_producers(trip).filter(pk=OuterRef("pk")))
+            if trip.schedule_id and trip.schedule.collection_type == "WHEY" and trip.product.active and trip.product.family == "WHEY":
+                scheduled_whey_id = trip.product_id
+        context = {
+            **self.get_serializer_context(),
+            "implicit_milk_id": CollectionProduct.objects.filter(code="leche", active=True).values_list("pk", flat=True).first(),
+            "scheduled_whey_id": scheduled_whey_id,
+        }
+        producers = Producer.objects.all() if request.query_params.get("include_inactive") == "1" else self.queryset
+        catalog = (producers.annotate(assigned_to_trip=assigned)
+                   .prefetch_related("product_prices__product").order_by("-assigned_to_trip", "name", "pk"))
         catalog = self.filter_queryset(catalog)
         page = self.paginate_queryset(catalog)
         if page is not None:
-            return self.get_paginated_response(self.get_serializer(page, many=True).data)
-        return Response(self.get_serializer(catalog, many=True).data)
+            return self.get_paginated_response(self.get_serializer(page, many=True, context=context).data)
+        return Response(self.get_serializer(catalog, many=True, context=context).data)
 
 
 class VehicleViewSet(viewsets.ReadOnlyModelViewSet):
@@ -253,7 +276,9 @@ class DriverConfigurationView(APIView):
             context_plans.append(active_plan)
         producer_ids = {producer.pk for plan in context_plans for producer in plan.producers.all()}
         product_families = {plan.collection_type for plan in context_plans}
-        products = list(CollectionProduct.objects.filter(active=True, family__in=product_families))
+        active_products = CollectionProduct.objects.filter(active=True, family__in=("MILK", "WHEY"))
+        products = list(active_products.filter(family__in=product_families))
+        collection_products = active_products if access.allows("receipts") else active_products.none()
         routes = {route.pk: route for plan in context_plans for route in plan.scheduled_routes}
         vehicles = {plan.vehicle_id: plan.vehicle for plan in context_plans}
         if active_trip:
@@ -276,6 +301,7 @@ class DriverConfigurationView(APIView):
             "phone": profile.phone if profile else "",
             "device_registered": bool(profile and profile.device_id),
             "products": ProductSerializer(products, many=True).data,
+            "collection_products": ProductSerializer(collection_products, many=True).data,
             "today_inspections": VehicleInspectionSerializer(inspections, many=True).data,
             "routes": RouteSerializer(routes.values(), many=True).data,
             "vehicles": VehicleSerializer(vehicles.values(), many=True).data,

@@ -9,10 +9,13 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse_lazy
 from django.utils import timezone
-from django.views.generic import FormView, TemplateView, View, UpdateView
+from django.views.generic import DetailView, FormView, TemplateView, View, UpdateView
 from django.core.paginator import Paginator
+from openpyxl import Workbook
 from apps.accounts.mixins import RoleRequiredMixin
+from apps.accounts.module_access import EDIT, access_for
 from apps.operations.services.trips import close_trip
+from apps.operations.services.bulk import make_sheet, workbook_response
 from .models import FatigueSurvey, FuelEntry
 from .forms import FuelForm, FuelAdjustmentForm, FatigueForm, ReportFilter
 from .services import STAFF, WRITERS, visible_trips, save_record, efficiency, cycle_for
@@ -95,15 +98,22 @@ class FatigueCreate(RecordCreate):
     extra_context = {'title': 'Encuesta diaria de fatiga y cansancio · cierre del turno', 'icon': 'fatigue', 'tone': 'amber', 'hint': 'Identifique condiciones de fatiga al finalizar su jornada. Si presenta somnolencia, informe al responsable antes de continuar conduciendo.', 'is_fatigue': True}
 
 
+def fleet_records(model, user):
+    records = model.objects.filter(trip__in=visible_trips(user)).select_related(
+        'trip__vehicle', 'trip__route', 'trip__driver', 'trip__schedule',
+    )
+    if model is FuelEntry:
+        records = records.defer('fuel_photo', 'invoice_photo')
+    return records.order_by(*model._meta.ordering, '-pk')
+
+
 class FleetReport(RoleRequiredMixin, TemplateView):
     allowed_roles = STAFF | WRITERS
     template_name = 'fleet/report.html'
     model = FuelEntry
     def records(self):
-        self.filter = ReportFilter(self.request.GET, user=self.request.user)
-        qs = self.model.objects.filter(trip__in=visible_trips(self.request.user)).select_related('trip__vehicle', 'trip__route', 'trip__driver', 'trip__schedule')
-        if self.model is FuelEntry:
-            qs = qs.defer('fuel_photo', 'invoice_photo')
+        self.filter = ReportFilter(self.request.GET, user=self.request.user, is_fatigue=self.model is FatigueSurvey)
+        qs = fleet_records(self.model, self.request.user)
         if not self.filter.is_valid():
             return qs.none()
         data = self.filter.cleaned_data
@@ -121,8 +131,6 @@ class FleetReport(RoleRequiredMixin, TemplateView):
         qs = self.records()
         page = Paginator(qs, 25).get_page(self.request.GET.get('page'))
         context.update(filter=self.filter, page_obj=page, records=page, is_fatigue=self.model is FatigueSurvey)
-        query = self.request.GET.copy(); query.pop('page', None)
-        context['filter_query'] = query.urlencode()
         if self.model is FatigueSurvey:
             return context
         context['totals'] = qs.aggregate(gallons=Sum('gallons'), cost=Sum('total_price'))
@@ -139,16 +147,38 @@ class FleetReport(RoleRequiredMixin, TemplateView):
         context['max_gallons'] = max((v['gallons'] for v in groups.values()), default=1) or 1
         context['vehicles'] = qs.values('trip__vehicle__plate').annotate(gallons=Sum('gallons'), cost=Sum('total_price')).order_by('trip__vehicle__plate')
         context['drivers'] = qs.values('trip__driver__username').annotate(gallons=Sum('gallons'), cost=Sum('total_price')).order_by('trip__driver__username')
-        for item in page:
-            item.km_per_gallon = efficiency(item)
-        query = self.request.GET.copy()
-        query.pop('page', None)
-        context['filter_query'] = query.urlencode()
         return context
 
 
 class FatigueReport(FleetReport):
     allowed_roles = STAFF | WRITERS | {'SST'}
+    model = FatigueSurvey
+
+
+class FuelDetail(RoleRequiredMixin, DetailView):
+    allowed_roles = FleetReport.allowed_roles
+    model = FuelEntry
+    template_name = 'fleet/record_detail.html'
+    context_object_name = 'item'
+
+    def get_queryset(self):
+        return fleet_records(self.model, self.request.user)
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context['is_fatigue'] = self.model is FatigueSurvey
+        if self.model is FuelEntry:
+            context['km_per_gallon'] = efficiency(self.object)
+            user = self.request.user
+            access = access_for(user)
+            context['can_adjust'] = access.allows('fuel', EDIT) and (
+                user.is_superuser or user.role in FuelUpdate.allowed_roles or access.explicit('fuel')
+            )
+        return context
+
+
+class FatigueDetail(FuelDetail):
+    allowed_roles = FatigueReport.allowed_roles
     model = FatigueSurvey
 
 
@@ -167,17 +197,34 @@ class FuelPhoto(RoleRequiredMixin, View):
 
 class FuelExport(FleetReport):
     def get(self, request):
-        from openpyxl import Workbook
-        wb = Workbook(); ws = wb.active; ws.title = 'Tanqueos'
-        ws.append(['Fecha', 'Conductor', 'Placa', 'Ruta', 'Galones US', 'Valor COP', 'Kilometraje', 'Tanque lleno'])
-        for row in self.records():
-            values = [timezone.localtime(row.fueled_at).strftime('%Y-%m-%d %H:%M'), str(row.trip.driver), row.trip.vehicle.plate, row.trip.route.name, row.gallons, row.total_price, row.odometer_km, 'Sí' if row.full_tank else 'No']
-            ws.append(["'" + v if isinstance(v, str) and v.startswith(('=', '+', '-', '@')) else v for v in values])
-        ws.freeze_panes = 'A2'; ws.auto_filter.ref = ws.dimensions
-        response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-        response['Content-Disposition'] = 'attachment; filename="tanqueos.xlsx"'
-        wb.save(response)
-        return response
+        book = Workbook()
+        book.remove(book.active)
+        make_sheet(book, 'Tanqueos', [
+            'Fecha', 'Conductor', 'Placa', 'Ruta', 'Galones US', 'Valor COP', 'Kilometraje',
+            'Tanque lleno', 'Turno', 'Observaciones',
+        ], (
+            [timezone.localtime(row.fueled_at).replace(tzinfo=None), row.trip.driver.get_full_name() or row.trip.driver.username,
+             row.trip.vehicle.plate, row.trip.route.name, row.gallons, row.total_price, row.odometer_km,
+             'Sí' if row.full_tank else 'No', row.trip.schedule.get_shift_display() if row.trip.schedule_id else '', row.observations]
+            for row in self.records().iterator()
+        ))
+        return workbook_response(book, 'tanqueos')
+
+
+class FatigueExport(FatigueReport):
+    def get(self, request):
+        book = Workbook()
+        book.remove(book.active)
+        make_sheet(book, 'Fatiga', [
+            'Fecha', 'Conductor', 'Placa', 'Ruta', 'Turno', 'Horas de descanso', 'Sueño o cansancio',
+            'Descanso suficiente', 'Condición de fatiga', 'Compromiso aceptado', 'Requiere seguimiento', 'Observaciones',
+        ], (
+            [timezone.localtime(row.created_at).replace(tzinfo=None), row.trip.driver.get_full_name() or row.trip.driver.username,
+             row.trip.vehicle.plate, row.trip.route.name, row.trip.schedule.get_shift_display() if row.trip.schedule_id else '',
+             row.sleep_hours, row.sleepy, row.rested, row.fatigue, row.commitment, row.has_risk, row.observations]
+            for row in self.records().iterator()
+        ))
+        return workbook_response(book, 'fatiga-ubalac')
 
 
 class ReopenRequests(RoleRequiredMixin, TemplateView):

@@ -7,7 +7,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.accounts.models import User
-from apps.operations.models import CollectionProduct, MilkReceipt, PricePeriod, Producer, ProducerRequest, Route, RouteTrip
+from apps.operations.models import CollectionProduct, MilkReceipt, PricePeriod, Producer, ProducerProduct, ProducerRequest, Route, RouteTrip
 from apps.operations.tests.factories import make_producer, make_schedule, make_user, make_vehicle
 
 
@@ -54,6 +54,57 @@ class CollectionIncidentTests(TestCase):
         self.assertEqual(self.api.get(self.catalog).status_code, 400)
         self.api.force_authenticate(self.other_driver)
         self.assertEqual(self.api.get(self.catalog, {"trip": self.trip.pk}).status_code, 404)
+
+    def test_complete_directory_includes_inactive_and_keeps_own_trip_boundary(self):
+        response = self.api.get(self.catalog, {"scope": "directory", "include_inactive": 1, "page_size": 1})
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["count"], 3)
+        self.assertEqual(len(response.data["results"]), 1)
+        self.assertIsNotNone(response.data["next"])
+        inactive = self.api.get(self.catalog, {"trip": self.trip.pk, "include_inactive": 1, "search": "Inactivo"})
+        self.assertEqual(inactive.data["count"], 1)
+        self.assertFalse(inactive.data["results"][0]["active"])
+        self.assertNotIn("document_number", inactive.data["results"][0])
+        self.api.force_authenticate(self.other_driver)
+        self.assertEqual(self.api.get(self.catalog, {"trip": self.trip.pk, "scope": "directory"}).status_code, 404)
+
+    def test_catalog_exposes_active_configured_products_without_prices(self):
+        whey = CollectionProduct.objects.get(code="suero")
+        ProducerProduct.objects.create(producer=self.outside, product=whey, unit_price=500)
+        inactive = CollectionProduct.objects.create(code="inactivo-prueba", name="Inactivo de prueba", family="WHEY", active=False)
+        ProducerProduct.objects.create(producer=self.outside, product=inactive)
+        response = self.api.get(self.catalog, {"trip": self.trip.pk, "include_inactive": 1})
+        self.assertEqual(response.status_code, 200, response.data)
+        by_name = {row["name"]: row for row in response.data["results"]}
+        self.assertEqual(by_name[self.assigned.name]["product_ids"], [str(self.milk.pk)])
+        self.assertEqual(by_name[self.outside.name]["product_ids"], [str(whey.pk)])
+        self.assertEqual(by_name["Inactivo"]["product_ids"], [])
+        self.assertNotIn("product_prices", by_name[self.outside.name])
+
+    def test_outside_product_is_listed_captured_and_kept_on_approval(self):
+        whey = CollectionProduct.objects.get(code="suero")
+        config = self.api.get(reverse("api-v1:driver-configuration"))
+        self.assertEqual({item["code"] for item in config.data["collection_products"]}, {"leche", "suero"})
+        payload = {**self.payload, "product": str(whey.pk)}
+        captured = self.api.post(self.endpoint, payload, format="json")
+        self.assertEqual(captured.status_code, 201, captured.data)
+        self.assertEqual(captured.data["collection"]["product_name"], whey.name)
+        self.assertEqual(self.api.post(self.endpoint, payload, format="json").status_code, 200)
+        request_list = reverse("api-v1:producer-request-list")
+        date = timezone.localtime(self.capture_at).date()
+        self.assertEqual(self.api.get(request_list, {"kind": "OUTSIDE_ROUTE", "collected_on": date}).data["count"], 1)
+        self.assertEqual(self.api.get(request_list, {"kind": "OUTSIDE_ROUTE", "collected_on": date - timedelta(days=1)}).data["count"], 0)
+        self.client.force_login(self.admin)
+        detail = reverse("operations:producer_request_detail", args=[captured.data["id"]])
+        decision = {"review_status": "APPROVED", "reason": "Se verificó el producto recolectado"}
+        self.assertEqual(self.client.post(detail, decision).status_code, 302)
+        self.assertEqual(MilkReceipt.objects.get().product_id, whey.pk)
+
+    def test_outside_family_remains_under_review_when_producer_becomes_assigned(self):
+        whey = CollectionProduct.objects.get(code="suero")
+        payload = {**self.payload, "producer": str(self.assigned.pk), "product": str(whey.pk)}
+        self.assertEqual(self.api.post(self.endpoint, payload, format="json").status_code, 201)
+        self.assertFalse(MilkReceipt.objects.exists())
 
     def test_portal_inboxes_show_distinct_requests_and_filter_collection_details(self):
         capture = self.api.post(self.endpoint, self.payload, format="json")

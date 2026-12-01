@@ -1,6 +1,28 @@
-{% extends 'base.html' %}{% block content %}
-<div class="page-header"><div class="module-title">{% if icon %}{% include "includes/module_icon.html" with icon=icon tone=tone %}{% endif %}<div><h1>{{ title }}</h1></div></div></div><section class="panel"><p>{{ hint }}</p>
-<form method="post" enctype="multipart/form-data">{% csrf_token %}{{ form.as_p }}
-{% if is_fatigue %}<label><input type="checkbox" name="close_trip" value="yes" checked> Cerrar el recorrido al guardar esta encuesta</label>{% endif %}
-<p><button class="button button-primary">{% if is_fuel_adjustment %}Guardar ajuste{% else %}Guardar {% if is_fatigue %}encuesta{% else %}tanqueo{% endif %}{% endif %}</button></p>
-</form></section>{% endblock %}
+{% extends 'base.html' %}{% load static %}
+{% block title %}{{ title }} · UBALAC{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'css/fleet.css' %}">{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div class="module-title">{% include "includes/module_icon.html" with icon=icon tone=tone %}<div><h1>{{ title }}</h1><p>{{ hint }}</p></div></div>
+</div>
+<section class="panel panel-narrow">
+  <form method="post" enctype="multipart/form-data">
+    {% csrf_token %}{{ form.non_field_errors }}
+    {% for field in form.hidden_fields %}{{ field }}{{ field.errors }}{% endfor %}
+    {% for field in form.visible_fields %}
+      {% if field.use_fieldset %}
+        <fieldset class="field fleet-question">{{ field.legend_tag }}{{ field }}{{ field.errors }}</fieldset>
+      {% elif field.field.widget.input_type == 'checkbox' %}
+        <div class="field"><label class="fleet-form-check" for="{{ field.id_for_label }}">{{ field }} <span>{{ field.label }}</span></label>{{ field.errors }}</div>
+      {% else %}
+        <div class="field">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>
+      {% endif %}
+    {% endfor %}
+    {% if is_fatigue %}<label class="fleet-form-check"><input type="checkbox" name="close_trip" value="yes"{% if not form.is_bound or request.POST.close_trip == 'yes' %} checked{% endif %}> Cerrar el recorrido al guardar esta encuesta</label>{% endif %}
+    <div class="actions">
+      <button class="button button-primary" type="submit">{% if is_fuel_adjustment %}Guardar ajuste{% elif is_fatigue %}Guardar encuesta{% else %}Guardar tanqueo{% endif %}</button>
+      <a class="button button-secondary" href="{% if is_fatigue %}{% url 'fleet:fatigue' %}{% else %}{% url 'fleet:fuel' %}{% endif %}">Volver al listado</a>
+    </div>
+  </form>
+</section>
+{% endblock %}

@@ -1,0 +1,54 @@
+{% extends 'base.html' %}
+{% load static currency %}
+{% block title %}{% if is_fatigue %}Ficha de descanso{% else %}Ficha de tanqueo{% endif %} · UBALAC{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'css/fleet.css' %}">{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div class="module-title">
+    {% if is_fatigue %}{% include "includes/module_icon.html" with icon="fatigue" tone="amber" %}{% else %}{% include "includes/module_icon.html" with icon="fuel" tone="green" %}{% endif %}
+    <div><h1>{% if is_fatigue %}Ficha de descanso{% else %}Ficha de tanqueo{% endif %}</h1><p>{{ item.trip.driver.get_full_name|default:item.trip.driver.username }} · {{ item.trip.vehicle.plate }}</p></div>
+  </div>
+  <div class="page-actions">
+    <a class="button button-secondary" href="{% if is_fatigue %}{% url 'fleet:fatigue' %}{% else %}{% url 'fleet:fuel' %}{% endif %}{% querystring %}">Volver al listado</a>
+    {% if can_adjust %}<a class="button button-primary" href="{% url 'fleet:fuel_update' item.pk %}">{% include "includes/inline_icon.html" with icon="settings" %} Ajustar galones y factura</a>{% endif %}
+  </div>
+</div>
+
+<section class="panel">
+  <div class="panel-header">
+    <h2>{% if is_fatigue %}Encuesta de fin de turno{% else %}Datos del tanqueo{% endif %}</h2>
+    {% if is_fatigue %}<span class="badge {% if item.has_risk %}badge-warning{% else %}badge-success{% endif %}">{% if item.has_risk %}Requiere seguimiento{% else %}Sin señales declaradas{% endif %}</span>{% endif %}
+  </div>
+  <dl class="fleet-detail-grid">
+    <div><dt>{% include "includes/inline_icon.html" with icon="drivers" %} Conductor</dt><dd>{{ item.trip.driver.get_full_name|default:item.trip.driver.username }}</dd></div>
+    <div><dt>{% include "includes/inline_icon.html" with icon="vehicles" %} Placa</dt><dd>{{ item.trip.vehicle.plate }}</dd></div>
+    <div><dt>{% include "includes/inline_icon.html" with icon="routes" %} Ruta</dt><dd>{{ item.trip.route.name }}</dd></div>
+    <div><dt>{% include "includes/inline_icon.html" with icon="clock" %} Turno</dt><dd>{{ item.trip.schedule.get_shift_display|default:'Sin turno' }}</dd></div>
+    {% if is_fatigue %}
+      <div><dt>{% include "includes/inline_icon.html" with icon="calendar" %} Fecha de encuesta</dt><dd>{{ item.created_at|date:'d/m/Y H:i' }}</dd></div>
+      <div class="fleet-fact-accent"><dt>{% include "includes/inline_icon.html" with icon="moon" %} Horas de descanso</dt><dd>{{ item.sleep_hours|floatformat:1 }} h</dd></div>
+      <div><dt>¿Sueño o cansancio excesivo?</dt><dd>{{ item.sleepy|yesno:'Sí,No' }}</dd></div>
+      <div><dt>¿Descanso suficiente?</dt><dd>{{ item.rested|yesno:'Sí,No' }}</dd></div>
+      <div><dt>¿Condición de fatiga?</dt><dd>{{ item.fatigue|yesno:'Sí,No' }}</dd></div>
+      <div><dt>Compromiso aceptado</dt><dd>{{ item.commitment|yesno:'Sí,No' }}</dd></div>
+    {% else %}
+      <div><dt>{% include "includes/inline_icon.html" with icon="calendar" %} Fecha de tanqueo</dt><dd>{{ item.fueled_at|date:'d/m/Y H:i' }}</dd></div>
+      <div><dt>{% include "includes/inline_icon.html" with icon="fuel" %} Galones estadounidenses</dt><dd>{{ item.gallons|floatformat:3 }} gal</dd></div>
+      <div class="fleet-fact-accent"><dt>{% include "includes/inline_icon.html" with icon="money" %} Valor de factura</dt><dd>{{ item.total_price|cop }} COP</dd></div>
+      <div><dt>{% include "includes/inline_icon.html" with icon="scale" %} Odómetro</dt><dd>{% if item.odometer_km != None %}{{ item.odometer_km }} km{% else %}No aplica{% endif %}</dd></div>
+      <div><dt>Tanque lleno</dt><dd>{{ item.full_tank|yesno:'Sí,No' }}</dd></div>
+      <div><dt>Rendimiento estimado</dt><dd>{% if km_per_gallon != None %}{{ km_per_gallon }} km/gal{% else %}Sin intervalo completo de tanque lleno a tanque lleno{% endif %}</dd></div>
+    {% endif %}
+    <div class="fleet-fact-wide"><dt>{% include "includes/inline_icon.html" with icon="clipboard" %} Observaciones</dt><dd class="fleet-note">{{ item.observations|default:'Sin observaciones' }}</dd></div>
+  </dl>
+</section>
+{% if not is_fatigue %}
+  <section class="panel">
+    <h2>{% include "includes/inline_icon.html" with icon="camera" %} Soportes fotográficos</h2>
+    <div class="fleet-photos">
+      <a href="{% url 'fleet:photo' item.pk 'fuel' %}"><img src="{% url 'fleet:photo' item.pk 'fuel' %}" alt=""><strong>Foto del tanqueo</strong></a>
+      <a href="{% url 'fleet:photo' item.pk 'invoice' %}"><img src="{% url 'fleet:photo' item.pk 'invoice' %}" alt=""><strong>Factura del combustible</strong></a>
+    </div>
+  </section>
+{% endif %}
+{% endblock %}

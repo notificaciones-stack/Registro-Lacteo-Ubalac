@@ -5,7 +5,7 @@ from django.core.exceptions import PermissionDenied
 from django.core.exceptions import ValidationError
 from django.urls import reverse_lazy
 from django.utils import timezone
-from django.views.generic import CreateView, UpdateView, ListView, FormView, TemplateView
+from django.views.generic import CreateView, DetailView, UpdateView, ListView, FormView, TemplateView
 
 from apps.accounts.mixins import RoleRequiredMixin
 from apps.accounts.models import User
@@ -78,6 +78,13 @@ class FiscalUpdateView(CatalogSaveMixin, UpdateView):
     extra_context = {"title": "Editar parámetro fiscal", "cancel_url": reverse_lazy("operations:fiscal_list")}
 
 
+def visible_inspections(user):
+    qs = VehicleInspection.objects.select_related("driver", "vehicle").order_by("-created_at", "-pk")
+    if user.role in {User.Role.DRIVER, User.Role.COLLECTOR} and not user.is_superuser:
+        qs = qs.filter(driver=user)
+    return qs
+
+
 class InspectionListView(RoleRequiredMixin, ListView):
     allowed_roles = {User.Role.SST, User.Role.ADMIN, User.Role.SUPERVISOR, User.Role.LABORATORY, User.Role.DRIVER, User.Role.COLLECTOR}
     template_name = "operations/inspections.html"
@@ -85,9 +92,7 @@ class InspectionListView(RoleRequiredMixin, ListView):
     paginate_by = 30
 
     def get_queryset(self):
-        qs = VehicleInspection.objects.select_related("driver", "vehicle").prefetch_related("trips__schedule")
-        if self.request.user.role in {User.Role.DRIVER, User.Role.COLLECTOR} and not self.request.user.is_superuser:
-            qs = qs.filter(driver=self.request.user)
+        qs = visible_inspections(self.request.user)
         for key, field in (("vehicle", "vehicle_id"), ("driver", "driver_id"), ("date_from", "inspected_on__gte"), ("date_to", "inspected_on__lte")):
             value = self.request.GET.get(key)
             if value:
@@ -103,11 +108,32 @@ class InspectionListView(RoleRequiredMixin, ListView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        qs = VehicleInspection.objects.select_related('driver', 'vehicle')
-        if self.request.user.role in {User.Role.DRIVER, User.Role.COLLECTOR} and not self.request.user.is_superuser:
-            qs = qs.filter(driver=self.request.user)
-        context['driver_choices'] = qs.order_by('driver__username').values_list('driver_id', 'driver__username').distinct()
+        qs = visible_inspections(self.request.user)
+        drivers = qs.order_by('driver__first_name', 'driver__last_name', 'driver__username').values_list(
+            'driver_id', 'driver__first_name', 'driver__last_name', 'driver__username',
+        ).distinct()
+        context['driver_choices'] = [(pk, f'{first} {last}'.strip() or username) for pk, first, last, username in drivers]
         context['vehicle_choices'] = qs.order_by('vehicle__plate').values_list('vehicle_id', 'vehicle__plate').distinct()
+        return context
+
+
+class InspectionDetailView(RoleRequiredMixin, DetailView):
+    allowed_roles = InspectionListView.allowed_roles
+    template_name = "operations/inspection_detail.html"
+    context_object_name = "inspection"
+
+    def get_queryset(self):
+        return visible_inspections(self.request.user).prefetch_related("trips__schedule", "trips__route")
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["checks"] = [
+            ("Frenos", "check", self.object.get_brakes_display()), ("Llantas", "vehicles", self.object.get_tires_display()),
+            ("Luces", "warning", self.object.get_lights_display()), ("Fluidos", "fuel", self.object.get_fluids_display()),
+            ("Higiene del tanque", "check", self.object.get_tank_hygiene_display()),
+            ("Documentación", "receipts", self.object.get_documents_display()),
+            ("Equipo de carretera", "settings", self.object.get_safety_kit_display()),
+        ]
         return context
 
 

@@ -26,6 +26,7 @@ urlpatterns = [
     path("retenciones/<uuid:pk>/editar/", extra.FiscalUpdateView.as_view(), name="fiscal_update"),
     path("vehiculos/inspecciones/", extra.InspectionListView.as_view(), name="inspection_list"),
     path("vehiculos/inspecciones/nueva/", extra.InspectionCreateView.as_view(), name="inspection_create"),
+    path("vehiculos/inspecciones/<uuid:pk>/", extra.InspectionDetailView.as_view(), name="inspection_detail"),
     path("productores/<uuid:pk>/liquidacion/", extra.ProducerStatementView.as_view(), name="producer_statement"),
     path("notificaciones/", extra.NotificationListView.as_view(), name="notification_list"),
     path("programaciones/", schedule_views.RouteScheduleListView.as_view(), name="schedule_list"),

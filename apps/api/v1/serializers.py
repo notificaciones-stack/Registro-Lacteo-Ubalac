@@ -18,13 +18,14 @@ class CollectionCaptureSerializer(serializers.ModelSerializer):
 
 
 class CollectionIncidentSerializer(serializers.ModelSerializer):
+    product_name = serializers.CharField(source="product.name", read_only=True)
     vehicle = serializers.UUIDField(source="trip.vehicle_id", read_only=True)
     route = serializers.UUIDField(source="trip.route_id", read_only=True)
     receipt_number = serializers.CharField(source="receipt.internal_number", read_only=True, allow_null=True)
 
     class Meta:
         model = ProducerCollectionIncident
-        fields = ["producer", "producer_route", "product", "trip", "vehicle", "route", "collected_at", "liters",
+        fields = ["producer", "producer_route", "product", "product_name", "trip", "vehicle", "route", "collected_at", "liters",
                   "observations", "support_type", "payment_method", "support_number", "receipt", "receipt_number"]
 
 
@@ -58,13 +59,25 @@ class ProducerRequestSerializer(serializers.ModelSerializer):
 class CollectionProducerSerializer(serializers.ModelSerializer):
     assigned_to_trip = serializers.BooleanField(read_only=True)
     requires_review = serializers.SerializerMethodField()
+    product_ids = serializers.SerializerMethodField()
 
     def get_requires_review(self, obj):
         return not obj.assigned_to_trip
 
+    def get_product_ids(self, obj):
+        if not obj.active:
+            return []
+        prices = list(obj.product_prices.all())
+        if prices:
+            return [str(price.product_id) for price in prices if price.product.active]
+        ids = [self.context.get("implicit_milk_id")]
+        if obj.assigned_to_trip:
+            ids.append(self.context.get("scheduled_whey_id"))
+        return [str(pk) for pk in ids if pk]
+
     class Meta:
         model = Producer
-        fields = ["id", "name", "farm_name", "municipality", "village", "assigned_route", "assigned_to_trip", "requires_review"]
+        fields = ["id", "name", "farm_name", "municipality", "village", "active", "assigned_route", "assigned_to_trip", "requires_review", "product_ids"]
 
 
 class ProducerSerializer(serializers.ModelSerializer):

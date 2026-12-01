@@ -1,4 +1,49 @@
-{% extends "base.html" %}{% load static %}{% block title %}Inspección vehicular · UBALAC{% endblock %}{% block content %}
-<div class="page-header"><div class="module-title">{% include "includes/module_icon.html" with icon="vehicles" tone="green" %}<div><h1>Inspecciones vehiculares</h1><p>Inspección previa al recorrido, con responsable, fecha y novedades.</p></div></div><a class="button button-secondary" href="{% url 'operations:inspection_excel' %}?{{ request.GET.urlencode }}">Exportar Excel</a>{% if module_access.inspections == 'EDIT' %}<a class="button button-primary" href="{% url 'operations:inspection_create' %}">Nueva inspección</a>{% endif %}</div>
-<section class="panel"><a class="button button-secondary" href="{% url 'fleet:fatigue' %}"><span class="button-inline-icon"><svg><use href="{% static 'icons/modules.svg' %}#fatigue"></use></svg></span> Encuestas de fatiga al cierre del turno</a></section><section class="panel"><form method="get" class="filter-bar"><label>Desde <input type="date" name="date_from" value="{{ request.GET.date_from }}"></label><label>Hasta <input type="date" name="date_to" value="{{ request.GET.date_to }}"></label><label>Conductor <select name="driver"><option value="">Todos</option>{% for id, label in driver_choices %}<option value="{{ id }}" {% if request.GET.driver == id|stringformat:'s' %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label><label>Placa <select name="vehicle"><option value="">Todas</option>{% for id, label in vehicle_choices %}<option value="{{ id }}" {% if request.GET.vehicle == id|stringformat:'s' %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label><label class="filter-checkbox"><input type="checkbox" name="issues" value="1" {% if request.GET.issues %}checked{% endif %}> Solo novedades</label><button class="button button-secondary">Filtrar</button></form></section>
-{% for i in inspections %}<section class="panel {% if i.has_issues or not i.safe_to_operate %}inspection-issue{% endif %}"><div class="panel-header"><h2>{{ i.vehicle.plate }} · {{ i.inspected_on|date:"d/m/Y" }}</h2><span class="badge {% if i.safe_to_operate %}badge-success{% else %}badge-muted{% endif %}">{% if i.safe_to_operate %}Apto{% else %}No apto{% endif %}</span></div>{% for trip in i.trips.all %}{% if trip.arrived_at %}<p>{{ trip.schedule.get_shift_display|default:"Sin turno" }} · Llegada {{ trip.arrived_at|date:"H:i" }}{% if trip.arrival_odometer_km != None %} · {{ trip.arrival_odometer_km }} km{% endif %}</p>{% endif %}{% endfor %}{% if i.has_issues %}<p class="badge badge-danger"><span class="button-inline-icon"><svg><use href="{% static 'icons/modules.svg' %}#warning"></use></svg></span> Novedades reportadas · revise los controles y observaciones</p>{% endif %}<p>Conductor: {{ i.driver }} · Kilometraje: {{ i.odometer_km }} · Registro: {{ i.created_at|date:"d/m/Y H:i" }}</p><div class="table-wrap"><table><thead><tr><th>Frenos</th><th>Llantas</th><th>Luces</th><th>Fluidos</th><th>Tanque</th><th>Documentos</th><th>Equipo carretera</th></tr></thead><tbody><tr><td>{{ i.get_brakes_display }}</td><td>{{ i.get_tires_display }}</td><td>{{ i.get_lights_display }}</td><td>{{ i.get_fluids_display }}</td><td>{{ i.get_tank_hygiene_display }}</td><td>{{ i.get_documents_display }}</td><td>{{ i.get_safety_kit_display }}</td></tr></tbody></table></div><p>{{ i.observations|default:"Sin novedades." }}</p></section>{% empty %}<section class="panel">No hay inspecciones.</section>{% endfor %}{% include "includes/pagination.html" %}{% endblock %}
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Inspecciones vehiculares · UBALAC{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'css/fleet.css' %}">{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div class="module-title">{% include "includes/module_icon.html" with icon="vehicles" tone="green" %}<div><h1>Inspecciones vehiculares</h1><p>Estado del vehículo, novedades y conductor responsable.</p></div></div>
+  <div class="page-actions">
+    <a class="button button-secondary" href="{% url 'operations:inspection_excel' %}{% querystring page=None %}">{% include "includes/inline_icon.html" with icon="download" %} Exportar Excel</a>
+    {% if module_access.inspections == 'EDIT' %}<a class="button button-primary" href="{% url 'operations:inspection_create' %}">{% include "includes/inline_icon.html" with icon="clipboard" %} Nueva inspección</a>{% endif %}
+  </div>
+</div>
+<div class="fleet-layout">
+  <aside class="panel fleet-filters" aria-labelledby="inspection-filter-title">
+    <h2 id="inspection-filter-title">Filtros</h2>
+    <form method="get">
+      <div class="field"><label for="inspection-from">Desde</label><input id="inspection-from" type="date" name="date_from" value="{{ request.GET.date_from }}"></div>
+      <div class="field"><label for="inspection-to">Hasta</label><input id="inspection-to" type="date" name="date_to" value="{{ request.GET.date_to }}"></div>
+      <div class="field"><label for="inspection-driver">Conductor</label><select id="inspection-driver" name="driver"><option value="">Todos</option>{% for id, label in driver_choices %}<option value="{{ id }}"{% if request.GET.driver == id|stringformat:'s' %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="inspection-vehicle">Placa</label><select id="inspection-vehicle" name="vehicle"><option value="">Todas</option>{% for id, label in vehicle_choices %}<option value="{{ id }}"{% if request.GET.vehicle == id|stringformat:'s' %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+      <div class="field"><label class="filter-checkbox"><input type="checkbox" name="issues" value="1"{% if request.GET.issues == '1' %} checked{% endif %}> Solo novedades</label></div>
+      <button class="button button-primary" type="submit">Aplicar filtros</button><a class="fleet-clear" href="{% url 'operations:inspection_list' %}">Limpiar</a>
+    </form>
+    {% if module_access.fatigue != 'HIDDEN' %}<p><a href="{% url 'fleet:fatigue' %}">{% include "includes/inline_icon.html" with icon="fatigue" %} Encuestas de fatiga</a></p>{% endif %}
+  </aside>
+  <section class="fleet-results" aria-labelledby="inspection-records-title">
+    <div class="fleet-results-heading"><h2 id="inspection-records-title">Inspecciones registradas</h2><span>{{ page_obj.paginator.count }} {{ page_obj.paginator.count|pluralize:'registro,registros' }}</span></div>
+    <div class="fleet-records">
+      {% for item in inspections %}
+        <article class="panel fleet-record{% if item.has_issues or not item.safe_to_operate %} fleet-record-attention{% endif %}">
+          <div class="fleet-record-heading">
+            <div><h3>{{ item.vehicle.plate }}</h3><p>{% include "includes/inline_icon.html" with icon="drivers" %} {{ item.driver.get_full_name|default:item.driver.username }}</p></div>
+            <div class="fleet-badges">
+              <span class="badge {% if item.safe_to_operate %}badge-success{% else %}badge-danger{% endif %}">{{ item.safe_to_operate|yesno:'Apto,No apto' }}</span>
+              {% if item.has_issues %}<span class="badge badge-warning">Con novedades</span>{% endif %}
+            </div>
+          </div>
+          <div class="fleet-record-facts">
+            <div>{% include "includes/inline_icon.html" with icon="calendar" %}<span>Inspección<strong>{{ item.inspected_on|date:'d/m/Y' }}</strong></span></div>
+            <div>{% include "includes/inline_icon.html" with icon="scale" %}<span>Odómetro inicial<strong>{% if item.odometer_km != None %}{{ item.odometer_km }} km{% else %}No aplica{% endif %}</strong></span></div>
+          </div>
+          <a class="button button-secondary fleet-record-link" href="{% url 'operations:inspection_detail' item.pk %}{% querystring %}" aria-label="Ver ficha de inspección de {{ item.vehicle.plate }}">{% include "includes/inline_icon.html" with icon="eye" %} Ver ficha</a>
+        </article>
+      {% empty %}<section class="panel">No hay inspecciones para estos filtros.</section>{% endfor %}
+    </div>
+    {% include "includes/record_pagination.html" %}
+  </section>
+</div>
+{% endblock %}

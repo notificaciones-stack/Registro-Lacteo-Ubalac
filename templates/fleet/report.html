@@ -1,12 +1,75 @@
-{% extends 'base.html' %}{% load currency %}{% load static l10n %}{% block extra_head %}<link rel="stylesheet" href="{% static 'css/fleet.css' %}">{% endblock %}{% block content %}
-<div class="page-header"><div class="module-title">{% if is_fatigue %}{% include "includes/module_icon.html" with icon="fatigue" tone="amber" %}{% else %}{% include "includes/module_icon.html" with icon="fuel" tone="green" %}{% endif %}<div><h1>{% if is_fatigue %}Fatiga al cierre del turno{% else %}Tanqueo y gasto vehicular{% endif %}</h1><p>{% if is_fatigue %}Respuestas del conductor y alertas para seguimiento.{% else %}Compras de combustible por recorrido, conductor y vehículo. Galones estadounidenses · Valores en COP.{% endif %}</p></div></div>
-{% if is_fatigue and module_access.fatigue == 'EDIT' or not is_fatigue and module_access.fuel == 'EDIT' %}<a class="button button-primary" href="{% if is_fatigue %}{% url 'fleet:fatigue_create' %}{% else %}{% url 'fleet:fuel_create' %}{% endif %}">Nuevo registro</a>{% endif %}</div>
-<div class="fleet-layout"><aside class="panel fleet-filters"><form method="get">{{ filter.as_p }}<button class="button button-primary">Aplicar filtros</button><p><a href="?">Limpiar</a></p></form>{% if not is_fatigue %}<a class="button button-secondary" href="{% url 'fleet:fuel_export' %}?{{ filter_query }}">Descargar Excel</a>{% endif %}</aside><div>
-{% if not is_fatigue %}<section class="panel"><h2>Total del rango seleccionado</h2><div class="fleet-metrics"><div><strong>{{ totals.gallons|default:0|floatformat:3 }}</strong><span>Galones comprados</span></div><div><strong>{{ totals.cost|default:0|cop }}</strong><span>Gasto en combustible</span></div></div><p>El gasto por ruta se atribuye al recorrido del tanqueo. No mide por sí solo el combustible consumido en esa ruta.</p></section>
-<section class="panel"><h2>Gasto y galones por período</h2>{% for date, values in chart %}<div class="fleet-chart"><strong>{{ date|date:'d/m/Y' }}</strong><label>{{ values.cost|cop }}<meter min="0" max="{{ max_cost|unlocalize }}" value="{{ values.cost|unlocalize }}">{{ values.cost|cop }}</meter></label><label>{{ values.gallons|floatformat:3 }} gal<meter min="0" max="{{ max_gallons|unlocalize }}" value="{{ values.gallons|unlocalize }}">{{ values.gallons }}</meter></label></div>{% empty %}<p>No hay tanqueos para estos filtros.</p>{% endfor %}</section>
-<section class="panel"><h2>Gasto por vehículo</h2>{% for v in vehicles %}<p><strong>{{ v.trip__vehicle__plate }}</strong> · {{ v.gallons|floatformat:3 }} gal · {{ v.cost|cop }}</p>{% endfor %}</section><section class="panel"><h2>Gasto por conductor</h2>{% for v in drivers %}<p><strong>{{ v.trip__driver__username }}</strong> · {{ v.gallons|floatformat:3 }} gal · {{ v.cost|cop }}</p>{% endfor %}</section>{% endif %}
-{% for item in records %}<section class="panel {% if is_fatigue and item.has_risk %}inspection-issue{% endif %}"><h2>{{ item.trip.vehicle.plate }} · {{ item.trip.route.name }}</h2><p>{{ item.trip.driver }} · {{ item.created_at|date:'d/m/Y H:i' }}</p>
-{% if is_fatigue %}<p class="fleet-status"><span class="status-icon"><svg><use href="{% static 'icons/modules.svg' %}#{% if item.has_risk %}warning{% else %}check{% endif %}"></use></svg></span><strong>{% if item.has_risk %}Fatiga o descanso insuficiente: requiere seguimiento{% else %}Sin señales declaradas{% endif %}</strong></p><dl><dt>Horas de descanso</dt><dd>{{ item.sleep_hours }}</dd><dt>¿Sueño o cansancio excesivo?</dt><dd>{{ item.sleepy|yesno:'Sí,No' }}</dd><dt>¿Descanso suficiente?</dt><dd>{{ item.rested|yesno:'Sí,No' }}</dd><dt>¿Condición de fatiga?</dt><dd>{{ item.fatigue|yesno:'Sí,No' }}</dd><dt>Compromiso aceptado</dt><dd>{{ item.commitment|yesno:'Sí,No' }}</dd></dl>
-{% else %}<p>Tanqueo: {{ item.fueled_at|date:'d/m/Y H:i' }} · <strong>{{ item.gallons }} gal · {{ item.total_price|cop }}</strong></p><p>{% if item.odometer_km != None %}{{ item.odometer_km }} km{% else %}Kilometraje no aplica{% endif %} · Tanque lleno: {{ item.full_tank|yesno:'Sí,No' }} · Rendimiento estimado: {% if item.km_per_gallon %}{{ item.km_per_gallon }} km/gal{% else %}Sin intervalo completo de tanque lleno a tanque lleno{% endif %}</p>{% if module_access.fuel == 'EDIT' %}<p><a class="button button-secondary" href="{% url 'fleet:fuel_update' item.pk %}">Editar galones y valor de factura</a></p>{% endif %}<div class="fleet-photos"><a href="{% url 'fleet:photo' item.pk 'fuel' %}" target="_blank" rel="noopener"><img loading="lazy" src="{% url 'fleet:photo' item.pk 'fuel' %}" alt="Foto del tanqueo"></a><a href="{% url 'fleet:photo' item.pk 'invoice' %}" target="_blank" rel="noopener"><img loading="lazy" src="{% url 'fleet:photo' item.pk 'invoice' %}" alt="Factura del combustible"></a></div>{% endif %}<p>{{ item.observations|default:'Sin observaciones' }}</p></section>{% empty %}<section class="panel">No hay registros.</section>{% endfor %}
-<nav>{% if page_obj.has_previous %}<a href="?{{ filter_query }}&page={{ page_obj.previous_page_number }}">Anterior</a>{% endif %} Página {{ page_obj.number }} / {{ page_obj.paginator.num_pages }} {% if page_obj.has_next %}<a href="?{{ filter_query }}&page={{ page_obj.next_page_number }}">Siguiente</a>{% endif %}</nav>
-</div></div>{% endblock %}
+{% extends 'base.html' %}
+{% load static currency l10n %}
+{% block title %}{% if is_fatigue %}Fatiga al cierre{% else %}Tanqueos{% endif %} · UBALAC{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'css/fleet.css' %}">{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div class="module-title">
+    {% if is_fatigue %}{% include "includes/module_icon.html" with icon="fatigue" tone="amber" %}{% else %}{% include "includes/module_icon.html" with icon="fuel" tone="green" %}{% endif %}
+    <div><h1>{% if is_fatigue %}Fatiga al cierre del turno{% else %}Tanqueo y gasto vehicular{% endif %}</h1><p>{% if is_fatigue %}Descanso declarado por conductor y encuestas que requieren seguimiento.{% else %}Compras de combustible por placa, conductor y recorrido.{% endif %}</p></div>
+  </div>
+  <div class="page-actions">
+    <a class="button button-secondary" href="{% if is_fatigue %}{% url 'fleet:fatigue_export' %}{% else %}{% url 'fleet:fuel_export' %}{% endif %}{% querystring page=None %}">{% include "includes/inline_icon.html" with icon="download" %} Exportar Excel</a>
+    {% if is_fatigue and module_access.fatigue == 'EDIT' or not is_fatigue and module_access.fuel == 'EDIT' %}
+      <a class="button button-primary" href="{% if is_fatigue %}{% url 'fleet:fatigue_create' %}{% else %}{% url 'fleet:fuel_create' %}{% endif %}">{% include "includes/inline_icon.html" with icon="clipboard" %} Nuevo registro</a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="fleet-layout">
+  <aside class="panel fleet-filters" aria-labelledby="fleet-filter-title">
+    <h2 id="fleet-filter-title">Filtros</h2>
+    <form method="get">
+      {{ filter.non_field_errors }}
+      {% for field in filter %}<div class="field">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>{% endfor %}
+      <button class="button button-primary" type="submit">Aplicar filtros</button>
+      <a class="fleet-clear" href="{% if is_fatigue %}{% url 'fleet:fatigue' %}{% else %}{% url 'fleet:fuel' %}{% endif %}">Limpiar</a>
+    </form>
+  </aside>
+  <div class="fleet-results">
+    {% if not is_fatigue %}
+      <section class="panel fleet-metrics" aria-label="Totales del rango seleccionado">
+        <div><span>Galones comprados</span><strong>{{ totals.gallons|default:0|floatformat:3 }}</strong></div>
+        <div><span>Gasto en combustible</span><strong>{{ totals.cost|default:0|cop }}</strong></div>
+      </section>
+    {% endif %}
+    <section aria-labelledby="fleet-records-title">
+      <div class="fleet-results-heading"><h2 id="fleet-records-title">{% if is_fatigue %}Descanso por conductor{% else %}Tanqueos registrados{% endif %}</h2><span>{{ page_obj.paginator.count }} {{ page_obj.paginator.count|pluralize:'registro,registros' }}</span></div>
+      <div class="fleet-records">
+        {% for item in records %}
+          <article class="panel fleet-record{% if is_fatigue and item.has_risk %} fleet-record-attention{% endif %}">
+            <div class="fleet-record-heading">
+              <div>
+                {% if is_fatigue %}<h3>{{ item.trip.driver.get_full_name|default:item.trip.driver.username }}</h3><p>{% include "includes/inline_icon.html" with icon="vehicles" %} {{ item.trip.vehicle.plate }} · {{ item.trip.route.name }}</p>
+                {% else %}<h3>{{ item.trip.vehicle.plate }}</h3><p>{% include "includes/inline_icon.html" with icon="drivers" %} {{ item.trip.driver.get_full_name|default:item.trip.driver.username }} · {{ item.trip.route.name }}</p>{% endif %}
+              </div>
+              {% if is_fatigue %}<span class="badge {% if item.has_risk %}badge-warning{% else %}badge-success{% endif %}">{% if item.has_risk %}Requiere seguimiento{% else %}Sin señales declaradas{% endif %}</span>{% endif %}
+            </div>
+            <div class="fleet-record-facts">
+              {% if is_fatigue %}
+                <div>{% include "includes/inline_icon.html" with icon="moon" %}<span>Descanso<strong>{{ item.sleep_hours|floatformat:1 }} h</strong></span></div>
+                <div>{% include "includes/inline_icon.html" with icon="calendar" %}<span>Encuesta<strong>{{ item.created_at|date:'d/m/Y H:i' }}</strong></span></div>
+              {% else %}
+                <div>{% include "includes/inline_icon.html" with icon="fuel" %}<span>Combustible<strong>{{ item.gallons|floatformat:3 }} gal</strong></span></div>
+                <div>{% include "includes/inline_icon.html" with icon="money" %}<span>Total COP<strong>{{ item.total_price|cop }}</strong></span></div>
+                <div>{% include "includes/inline_icon.html" with icon="calendar" %}<span>Fecha de tanqueo<strong>{{ item.fueled_at|date:'d/m/Y H:i' }}</strong></span></div>
+              {% endif %}
+            </div>
+            <a class="button button-secondary fleet-record-link" href="{% if is_fatigue %}{% url 'fleet:fatigue_detail' item.pk %}{% else %}{% url 'fleet:fuel_detail' item.pk %}{% endif %}{% querystring %}" aria-label="Ver ficha de {{ item.trip.driver.get_full_name|default:item.trip.driver.username }} en {{ item.trip.vehicle.plate }}">{% include "includes/inline_icon.html" with icon="eye" %} Ver ficha</a>
+          </article>
+        {% empty %}<section class="panel">No hay registros para estos filtros.</section>{% endfor %}
+      </div>
+    </section>
+    {% include "includes/record_pagination.html" %}
+    {% if not is_fatigue and chart %}
+      <details class="panel fleet-analysis"><summary>{% include "includes/inline_icon.html" with icon="reports" %} Desglose de gasto por período, vehículo y conductor</summary>
+        <h2>Gasto y galones por período</h2>
+        {% for date, values in chart %}<div class="fleet-chart"><strong>{{ date|date:'d/m/Y' }}</strong><label>{{ values.cost|cop }}<meter min="0" max="{{ max_cost|unlocalize }}" value="{{ values.cost|unlocalize }}">{{ values.cost|cop }}</meter></label><label>{{ values.gallons|floatformat:3 }} gal<meter min="0" max="{{ max_gallons|unlocalize }}" value="{{ values.gallons|unlocalize }}">{{ values.gallons }}</meter></label></div>{% endfor %}
+        <h2>Gasto por vehículo</h2>{% for row in vehicles %}<p><strong>{{ row.trip__vehicle__plate }}</strong> · {{ row.gallons|floatformat:3 }} gal · {{ row.cost|cop }}</p>{% endfor %}
+        <h2>Gasto por conductor</h2>{% for row in drivers %}<p><strong>{{ row.trip__driver__username }}</strong> · {{ row.gallons|floatformat:3 }} gal · {{ row.cost|cop }}</p>{% endfor %}
+        <p class="help-text">El gasto se atribuye al recorrido del tanqueo.</p>
+      </details>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

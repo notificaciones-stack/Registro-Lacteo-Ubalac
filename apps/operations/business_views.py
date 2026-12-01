@@ -256,11 +256,12 @@ def inspections_excel(request):
     from .extended_views import InspectionListView
     view = InspectionListView()
     view.request = request
-    qs = view.get_queryset().prefetch_related("trips__schedule")
+    qs = view.get_queryset().prefetch_related("trips__schedule", "trips__route")
     book = Workbook()
     book.remove(book.active)
-    make_sheet(book, "Inspecciones", ["Fecha", "Placa", "Conductor", "Odómetro inicial", "Turnos y llegadas", "Apto", "Con novedad", "Frenos", "Llantas", "Luces", "Fluidos", "Higiene", "Documentos", "Equipo", "Observaciones"],
-               ([item.inspected_on, item.vehicle.plate, item.driver.username, item.odometer_km,
+    make_sheet(book, "Inspecciones", ["Fecha", "Placa", "Conductor", "Odómetro inicial", "Turnos y llegadas", "Apto", "Con novedad", "Frenos", "Llantas", "Luces", "Fluidos", "Higiene", "Documentos", "Equipo", "Observaciones", "Rutas vinculadas"],
+               ([item.inspected_on, item.vehicle.plate, item.driver.get_full_name() or item.driver.username, item.odometer_km,
                  ", ".join(f"{t.schedule.get_shift_display() if t.schedule_id else 'Sin turno'}: {timezone.localtime(t.arrived_at):%H:%M} / {t.arrival_odometer_km if t.arrival_odometer_km is not None else 'No aplica'}" if t.arrived_at else (t.schedule.get_shift_display() if t.schedule_id else "Sin turno") for t in item.trips.all()), item.safe_to_operate, item.has_issues,
-                 item.brakes, item.tires, item.lights, item.fluids, item.tank_hygiene, item.documents, item.safety_kit, item.observations] for item in qs))
-    return workbook_response(book, "inspecciones-ubalac.xlsx")
+                 item.brakes, item.tires, item.lights, item.fluids, item.tank_hygiene, item.documents, item.safety_kit,
+                 item.observations, ", ".join(dict.fromkeys(t.route.name for t in item.trips.all()))] for item in qs.iterator(chunk_size=200)))
+    return workbook_response(book, "inspecciones-ubalac")

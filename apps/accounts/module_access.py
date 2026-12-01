@@ -71,12 +71,11 @@ register("operations", "reopen", "", "trip_reopen")
 register("operations", "receipts", "receipt_list receipt_detail receipt_voucher", "receipt_create receipt_update receipt_void")
 register("operations", "duplicates", "duplicate_alerts", "duplicate_review duplicate_review_product")
 register("operations", "weighbridge", "weighbridge_list weighbridge_record", "weighbridge_validate weighbridge_reopen")
-register("operations", "inspections", "inspection_list", "inspection_create")
+register("operations", "inspections", "inspection_list inspection_detail inspection_excel", "inspection_create")
 register("operations", "producers", "producer_list", "producer_create producer_update producer_toggle")
 register("operations", "statements", "producer_statement finance_periods finance_period current_prices price_changes price_batch",
          "edit_price import_prices")
 register("operations", "producer_requests", "producer_requests producer_request_detail")
-register("operations", "inspections", "inspection_excel")
 register("operations", "trips", "", "trip_arrival")
 register("operations", "routes", "route_list", "route_create route_update route_toggle")
 register("operations", "vehicles", "vehicle_list", "vehicle_create vehicle_update vehicle_toggle")
@@ -87,8 +86,8 @@ register("operations", "products", "product_list", "product_create product_updat
 register("operations", "fiscal", "fiscal_list", "fiscal_create fiscal_update")
 register("operations", "notifications", "notification_list")
 register("fleet", "reopen", "reopen_requests")
-register("fleet", "fatigue", "fatigue", "fatigue_create")
-register("fleet", "fuel", "fuel fuel_export photo", "fuel_create fuel_update")
+register("fleet", "fatigue", "fatigue fatigue_detail fatigue_export", "fatigue_create")
+register("fleet", "fuel", "fuel fuel_detail fuel_export photo", "fuel_create fuel_update")
 
 API = {
     "driver-configuration": "planning", "driver-schedule": "planning", "product": "products",

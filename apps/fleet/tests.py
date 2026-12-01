@@ -4,12 +4,13 @@ import uuid
 from datetime import timedelta
 from decimal import Decimal
 from PIL import Image
+from openpyxl import load_workbook
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework.test import APIClient
-from apps.operations.tests.factories import make_user, make_vehicle
+from apps.operations.tests.factories import make_inspection, make_user, make_vehicle
 from apps.operations.models import Route, RouteTrip
 from apps.operations.services.trips import reopen_trip
 from .models import FatigueSurvey, FuelEntry
@@ -92,6 +93,45 @@ class FleetTests(TestCase):
         self.client.force_login(self.other)
         self.assertEqual(self.client.get(reverse('fleet:photo', args=[FuelEntry.objects.get().pk, 'invoice'])).status_code, 404)
         self.assertEqual(self.client.get(reverse('fleet:fuel')).context['page_obj'].paginator.count, 0)
+
+    def test_record_details_and_exports_use_the_same_driver_visibility(self):
+        self.driver.first_name = 'Elena'
+        self.driver.last_name = 'Rojas'
+        self.driver.save(update_fields=['first_name', 'last_name'])
+        survey = FatigueSurvey.objects.create(external_id=uuid.uuid4(), trip=self.trip, sleep_hours=Decimal('5.5'),
+                                             sleepy=True, rested=False, fatigue=False, commitment=True)
+        fuel = FuelEntry.objects.create(external_id=uuid.uuid4(), trip=self.trip, gallons=10, total_price=150000,
+                                        odometer_km=1000, full_tank=True, fuel_photo=b'a', invoice_photo=b'a')
+        inspection = make_inspection(self.driver, self.vehicle)
+        self.trip.inspection = inspection
+        self.trip.save(update_fields=['inspection'])
+        filters = {'driver': self.driver.pk}
+        cases = [
+            ('fleet:fatigue', 'fleet:fatigue_detail', 'fleet:fatigue_export', survey.pk, 'Horas de descanso', 'Fatiga'),
+            ('fleet:fuel', 'fleet:fuel_detail', 'fleet:fuel_export', fuel.pk, 'Soportes fotográficos', 'Tanqueos'),
+            ('operations:inspection_list', 'operations:inspection_detail', 'operations:inspection_excel',
+             inspection.pk, 'Controles de inspección', 'Inspecciones'),
+        ]
+        self.client.force_login(self.admin)
+        for listing, detail, export, pk, title, sheet in cases:
+            detail_url = reverse(detail, args=[pk])
+            self.assertContains(self.client.get(reverse(listing), filters), detail_url)
+            page = self.client.get(detail_url, filters)
+            self.assertContains(page, title)
+            self.assertContains(page, 'Elena Rojas')
+            response = self.client.get(reverse(export), filters)
+            workbook = load_workbook(io.BytesIO(response.content))
+            self.assertEqual(workbook[sheet].max_row, 2)
+            self.assertIn('Elena Rojas', [cell.value for cell in workbook[sheet][2]])
+            if sheet == 'Fatiga':
+                self.assertEqual(workbook[sheet]['F2'].value, 5.5)
+                self.assertTrue(workbook[sheet]['K2'].value)
+
+        self.client.force_login(self.other)
+        for _, detail, export, pk, _, sheet in cases:
+            self.assertEqual(self.client.get(reverse(detail, args=[pk])).status_code, 404)
+            workbook = load_workbook(io.BytesIO(self.client.get(reverse(export)).content))
+            self.assertEqual(workbook[sheet].max_row, 1)
     def test_only_admin_or_supervisor_can_adjust_fuel_amounts(self):
         entry = FuelEntry.objects.create(
             external_id=uuid.uuid4(), trip=self.trip, fueled_at=timezone.now(),

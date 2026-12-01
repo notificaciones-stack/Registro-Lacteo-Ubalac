@@ -40,13 +40,14 @@ def submit_collection_incident(*, external_id, user, request, **data):
         raise ValidationError({"trip": "Seleccione un recorrido propio."})
     if not producer.active:
         raise ValidationError({"producer": "Seleccione un productor activo."})
-    if not product.active or product.pk != trip.product_id:
-        raise ValidationError({"product": "El producto debe coincidir con el producto activo del recorrido."})
+    if not product.active or product.family not in {"MILK", "WHEY"}:
+        raise ValidationError({"product": "Seleccione un producto activo de leche o suero."})
     captured_at = data["collected_at"]
     cutoff = trip.ended_at or trip_day_cutoff(trip)
     if not trip.started_at <= captured_at <= min(cutoff, timezone.now() + timedelta(minutes=5)):
         raise ValidationError({"collected_at": "La fecha de captura debe estar dentro del recorrido y no puede estar en el futuro."})
-    if trip_producers(trip).filter(pk=producer.pk).exists():
+    planned_family = trip.schedule.collection_type if trip.schedule_id else trip.product.family
+    if product.family == planned_family and trip_producers(trip).filter(pk=producer.pk).exists():
         raise CollectionConflict("El productor está asignado a este recorrido. Registre el recibido por la vía habitual.",
                                  code="PRODUCER_ASSIGNED")
 

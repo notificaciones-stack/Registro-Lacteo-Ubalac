@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Ficha de inspección · UBALAC{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'css/fleet.css' %}">{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div class="module-title">{% include "includes/module_icon.html" with icon="vehicles" tone="green" %}<div><h1>Ficha de inspección</h1><p>{{ inspection.vehicle.plate }} · {{ inspection.inspected_on|date:'d/m/Y' }}</p></div></div>
+  <a class="button button-secondary" href="{% url 'operations:inspection_list' %}{% querystring %}">Volver al listado</a>
+</div>
+<section class="panel">
+  <div class="panel-header"><h2>Datos del vehículo y del conductor</h2><div class="fleet-badges"><span class="badge {% if inspection.safe_to_operate %}badge-success{% else %}badge-danger{% endif %}">{{ inspection.safe_to_operate|yesno:'Apto,No apto' }}</span>{% if inspection.has_issues %}<span class="badge badge-warning">Con novedades</span>{% endif %}</div></div>
+  <dl class="fleet-detail-grid">
+    <div><dt>{% include "includes/inline_icon.html" with icon="vehicles" %} Placa</dt><dd>{{ inspection.vehicle.plate }}</dd></div>
+    <div><dt>{% include "includes/inline_icon.html" with icon="drivers" %} Conductor</dt><dd>{{ inspection.driver.get_full_name|default:inspection.driver.username }}</dd></div>
+    <div><dt>{% include "includes/inline_icon.html" with icon="calendar" %} Fecha de registro</dt><dd>{{ inspection.created_at|date:'d/m/Y H:i' }}</dd></div>
+    <div><dt>{% include "includes/inline_icon.html" with icon="scale" %} Odómetro inicial</dt><dd>{% if inspection.odometer_km != None %}{{ inspection.odometer_km }} km{% else %}No aplica{% endif %}</dd></div>
+    <div class="fleet-fact-wide"><dt>{% include "includes/inline_icon.html" with icon="clipboard" %} Novedades y observaciones</dt><dd class="fleet-note">{{ inspection.observations|default:'Sin observaciones' }}</dd></div>
+  </dl>
+</section>
+<section class="panel">
+  <h2>Controles de inspección</h2>
+  <dl class="fleet-detail-grid">
+    {% for label, icon, value in checks %}<div><dt>{% include "includes/inline_icon.html" with icon=icon %} {{ label }}</dt><dd>{{ value }}</dd></div>{% endfor %}
+  </dl>
+</section>
+<section class="panel">
+  <h2>{% include "includes/inline_icon.html" with icon="routes" %} Recorridos vinculados</h2>
+  {% if inspection.trips.all %}
+    <div class="table-wrap"><table><thead><tr><th scope="col">Ruta</th><th scope="col">Turno</th><th scope="col">Llegada</th><th scope="col">Odómetro de llegada</th></tr></thead><tbody>
+      {% for trip in inspection.trips.all %}<tr><td>{{ trip.route.name }}</td><td>{{ trip.schedule.get_shift_display|default:'Sin turno' }}</td><td>{{ trip.arrived_at|date:'d/m/Y H:i'|default:'Pendiente' }}</td><td>{% if trip.arrival_odometer_km != None %}{{ trip.arrival_odometer_km }} km{% else %}—{% endif %}</td></tr>{% endfor %}
+    </tbody></table></div>
+  {% else %}<p>No hay recorridos vinculados a esta inspección.</p>{% endif %}
+</section>
+{% endblock %}
