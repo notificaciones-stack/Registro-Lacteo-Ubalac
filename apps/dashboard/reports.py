@@ -13,7 +13,8 @@ from apps.operations.services.bulk import make_sheet, workbook_response
 def filtered_data(filters):
     effective = Case(
         When(trip__weighbridge_record__status=WeighbridgeRecord.Status.VALIDATED,
-             trip__weighbridge_record__measured_liters__isnull=False, product__family="MILK",
+             trip__weighbridge_record__measured_liters__isnull=False,
+             product__family=F("trip__product__family"),
              then=ExpressionWrapper(F("liters") * F("trip__weighbridge_record__allocation_factor"), output_field=DecimalField(max_digits=18, decimal_places=8))),
         When(trip__weighbridge_record__status=WeighbridgeRecord.Status.VALIDATED,
              trip__weighbridge_record__measured_liters__isnull=True,
@@ -111,7 +112,7 @@ def export_report(filters):
     make_sheet(book, "Conductores", ["Conductor", "Recorridos", "Minutos totales", "Promedio minutos", "Recorridos por hora"], ([r["name"], r["count"], r["total_minutes"], r["average_minutes"], r["routes_per_hour"]] for r in data["driver_rank"]))
     make_sheet(book, "Recibidos", ["Número", "Fecha", "Productor", "Documento", "Ruta", "Vehículo", "Conductor de recorrido", "Litros operativos", "Litros ajustados para informe", "Estado", "Jornada"], ([r.internal_number, timezone.localtime(r.collected_at).strftime("%Y-%m-%d %H:%M"), r.producer.name, r.producer.document_number, r.route.name if r.route else "", r.vehicle.plate, (r.trip.driver.get_full_name() or r.trip.driver.username) if r.trip else "", r.liters, r.effective_liters, r.get_status_display(), r.collection_shift] for r in data["receipts"].iterator()))
     make_sheet(book, "Recorridos", ["Ruta", "Vehículo", "Conductor", "Inicio", "Cierre", "Duración minutos"], ([t.route.name, t.vehicle.plate, t.driver.get_full_name() or t.driver.username, timezone.localtime(t.started_at).strftime("%Y-%m-%d %H:%M"), timezone.localtime(t.ended_at).strftime("%Y-%m-%d %H:%M") if t.ended_at else "", round((t.ended_at - t.started_at).total_seconds() / 60, 1) if t.ended_at else ""] for t in data["trips"].iterator()))
-    make_sheet(book, "Báscula", ["Ruta", "Vehículo", "Tiquete", "Litros de leche en recibidos", "Litros reales de leche", "Varianza L", "Varianza %", "Resultado", "Validado por", "Fecha de registro"], ([w.trip.route.name, w.trip.vehicle.plate, w.scale_ticket, w.collected_liters, w.actual_liters, w.variance_liters, w.variance_percent, w.get_result_display(), w.validated_by.get_full_name() or w.validated_by.username, timezone.localtime(w.validated_at).strftime("%Y-%m-%d %H:%M")] for w in data["weighbridge_records"].iterator()))
+    make_sheet(book, "Báscula", ["Ruta", "Vehículo", "Producto", "Litros registrados por conductor", "Litros reales en báscula", "Diferencia L", "Diferencia %", "Resultado", "Validado por", "Fecha de aprobación"], ([w.trip.route.name, w.trip.vehicle.plate, w.trip.product.name, w.collected_liters, w.actual_liters, w.variance_liters, w.variance_percent, w.get_result_display(), w.validated_by.get_full_name() or w.validated_by.username, timezone.localtime(w.validated_at).strftime("%Y-%m-%d %H:%M")] for w in data["weighbridge_records"].select_related("trip__product").iterator()))
     return workbook_response(book, f"ubalac_informe_{filters['start']}_{filters['end']}")
 
 

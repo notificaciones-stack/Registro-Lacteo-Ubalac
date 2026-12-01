@@ -8,10 +8,11 @@ from django.contrib.auth.hashers import check_password
 from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.db.models import Count, Q, Sum
-from django.http import HttpResponse, HttpResponseRedirect
+from django.db.models import Count, F, Q, Sum
+from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, render
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 from django.utils.functional import cached_property
 from django.urls import reverse, reverse_lazy
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -32,6 +33,7 @@ from .password_vault import encrypt_driver_password, get_visible_driver_password
 from .services.bulk import SHEETS, export_workbook, import_workbook
 from .services.trips import close_trip, reopen_trip, start_trip
 from .services.weighbridge import reopen_weighbridge, save_weighbridge_draft, validate_weighbridge
+from .services.weighbridge_report import export_daily_weighbridge
 from .services import create_receipt, void_receipt
 
 
@@ -513,16 +515,43 @@ class WeighbridgeListView(RoleRequiredMixin, ListView):
     context_object_name = "trips"
     paginate_by = 30
 
+    def get(self, request, *args, **kwargs):
+        if request.GET.get("export") == "xlsx":
+            day = parse_date(request.GET.get("day", ""))
+            if day is None:
+                return HttpResponseBadRequest("Seleccione una fecha válida para exportar.")
+            trips = self.get_queryset().filter(ended_at__date=day).order_by("ended_at", "route__name")
+            return export_daily_weighbridge(day, trips)
+        return super().get(request, *args, **kwargs)
+
     def get_queryset(self):
         qs = RouteTrip.objects.filter(ended_at__isnull=False).select_related(
-            "route", "vehicle", "driver", "weighbridge_record", "weighbridge_record__validated_by"
+            "route", "vehicle", "driver", "product", "weighbridge_record", "weighbridge_record__validated_by"
+        ).annotate(
+            reported_liters=Sum(
+                "receipts__liters",
+                filter=Q(
+                    receipts__status=MilkReceipt.Status.CONFIRMED,
+                    receipts__product__family=F("product__family"),
+                ),
+            )
         ).order_by("-ended_at")
+        requested_day = self.request.GET.get("day")
+        if requested_day:
+            day = parse_date(requested_day)
+            qs = qs.filter(ended_at__date=day) if day else qs.none()
         if self.request.GET.get("product"):
             qs = qs.filter(Q(receipts__product__code=self.request.GET["product"]) | Q(receipts__isnull=True, product__code=self.request.GET["product"])).distinct()
         return qs
 
     def get_context_data(self, **kwargs):
-        return {**super().get_context_data(**kwargs), "products": CollectionProduct.objects.all()}
+        selected_day = parse_date(self.request.GET.get("day", "")) or timezone.localdate()
+        return {
+            **super().get_context_data(**kwargs),
+            "products": CollectionProduct.objects.all(),
+            "selected_day": selected_day,
+            "invalid_day": bool(self.request.GET.get("day") and not parse_date(self.request.GET["day"])),
+        }
 
 
 class WeighbridgeRecordView(RoleRequiredMixin, FormView):
@@ -531,12 +560,16 @@ class WeighbridgeRecordView(RoleRequiredMixin, FormView):
     template_name = "operations/weighbridge_form.html"
 
     def dispatch(self, request, *args, **kwargs):
-        self.trip = get_object_or_404(RouteTrip.objects.select_related("route", "vehicle", "driver"), pk=kwargs["trip_id"], ended_at__isnull=False)
+        self.trip = get_object_or_404(RouteTrip.objects.select_related("route", "vehicle", "driver", "product"), pk=kwargs["trip_id"], ended_at__isnull=False)
         self.record = WeighbridgeRecord.objects.filter(trip=self.trip).select_related("validated_by", "created_by", "updated_by").first()
         return super().dispatch(request, *args, **kwargs)
 
     def get_form_kwargs(self):
-        return {**super().get_form_kwargs(), "instance": self.record or WeighbridgeRecord(trip=self.trip, created_by=self.request.user, updated_by=self.request.user)}
+        return {
+            **super().get_form_kwargs(),
+            "instance": self.record or WeighbridgeRecord(trip=self.trip, created_by=self.request.user, updated_by=self.request.user),
+            "trip": self.trip,
+        }
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -548,15 +581,21 @@ class WeighbridgeRecordView(RoleRequiredMixin, FormView):
             receipt_count=Count("pk"),
             producer_count=Count("producer_id", distinct=True),
             milk_receipt_count=Count("pk", filter=Q(product__family="MILK")),
+            whey_receipt_count=Count("pk", filter=Q(product__family="WHEY")),
         )
         milk_liters = totals["milk_liters"] or Decimal("0")
+        whey_liters = totals["whey_liters"] or Decimal("0")
+        family = self.trip.product.family
+        product_label = "suero" if family == "WHEY" else "leche"
+        reported_liters = whey_liters if family == "WHEY" else milk_liters
         measured_liters = self.record.measured_liters if self.record else None
         if self.record and measured_liters is None:
             measured_liters = self.record.actual_liters
-        difference_liters = measured_liters - milk_liters if measured_liters is not None else None
+        difference_liters = measured_liters - reported_liters if measured_liters is not None else None
         comparison_status = ""
         if difference_liters is not None:
-            tolerance_liters = milk_liters * self.record.tolerance_percent / Decimal("100")
+            tolerance_percent = self.record.tolerance_percent if self.record else Decimal("0.500")
+            tolerance_liters = reported_liters * tolerance_percent / Decimal("100")
             comparison_status = (
                 "Fuera de tolerancia" if abs(difference_liters) > tolerance_liters
                 else "Dentro de tolerancia"
@@ -567,11 +606,14 @@ class WeighbridgeRecordView(RoleRequiredMixin, FormView):
             revisions=self.record.revisions.select_related("validated_by") if self.record else [],
             received_products=list(confirmed.order_by("product__name").values_list("product__name", flat=True).distinct()),
             milk_liters=milk_liters,
-            whey_liters=totals["whey_liters"] or Decimal("0"),
+            whey_liters=whey_liters,
+            product_label=product_label,
+            reported_liters=reported_liters,
             total_received_liters=totals["total_liters"] or Decimal("0"),
             confirmed_receipt_count=totals["receipt_count"],
             confirmed_producer_count=totals["producer_count"],
             milk_receipt_count=totals["milk_receipt_count"],
+            whey_receipt_count=totals["whey_receipt_count"],
             measured_liters=measured_liters,
             difference_liters=difference_liters,
             difference_amount=abs(difference_liters) if difference_liters is not None else None,
@@ -585,7 +627,7 @@ class WeighbridgeRecordView(RoleRequiredMixin, FormView):
         except ValidationError as exc:
             form.add_error(None, exc)
             return self.form_invalid(form)
-        messages.success(self.request, "Registro de leche guardado. Los litros reales ya se reflejan en el dashboard y los informes.")
+        messages.success(self.request, f"Pesaje de {self.trip.product.get_family_display().lower()} aprobado. Los litros reales ya se reflejan en los informes.")
         return HttpResponseRedirect(reverse("operations:weighbridge_record", kwargs={"trip_id": self.trip.pk}))
 
 

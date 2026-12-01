@@ -6,7 +6,7 @@
   <a class="button button-secondary" href="{% url 'operations:weighbridge_list' %}">Volver</a>
 </section>
 
-<section class="panel"><strong>Productos recibidos: {{ received_products|join:", "|default:"Sin recibidos" }}</strong>{% if received_products|length > 1 %}<p class="message message-warning">La báscula registra únicamente los litros reales de leche. Los litros de suero no se modifican.</p>{% endif %}</section>
+<section class="panel"><strong>Producto del pesaje: {{ trip.product.name }}</strong><p class="help-text">Productos recibidos en el recorrido: {{ received_products|join:", "|default:"Sin recibidos" }}</p>{% if received_products|length > 1 %}<p class="message message-warning">La báscula compara el producto del recorrido. Los demás productos conservan su cantidad registrada por el conductor.</p>{% endif %}</section>
 
 <section class="panel weighbridge-sheet">
   <div class="panel-header"><div><h2>Ficha técnica del recorrido</h2><p class="help-text">{{ confirmed_receipt_count }} recibidos confirmados · {{ confirmed_producer_count }} productores</p></div></div>
@@ -14,7 +14,8 @@
     <article class="metric"><span>Leche recolectada</span><strong>{{ milk_liters|floatformat:2 }} L</strong></article>
     <article class="metric"><span>Suero recolectado</span><strong>{{ whey_liters|floatformat:2 }} L</strong></article>
     <article class="metric"><span>Total recolectado</span><strong>{{ total_received_liters|floatformat:2 }} L</strong></article>
-    <article class="metric"><span>Litros en báscula</span><strong>{% if measured_liters != None %}{{ measured_liters|floatformat:2 }} L{% else %}Pendiente{% endif %}</strong></article>
+    <article class="metric"><span>Litros de {{ product_label }} registrados por conductor</span><strong>{{ reported_liters|floatformat:2 }} L</strong></article>
+    <article class="metric"><span>Litros de {{ product_label }} reales en báscula</span><strong>{% if measured_liters != None %}{{ measured_liters|floatformat:2 }} L{% else %}Pendiente{% endif %}</strong></article>
     <article class="metric">
       <span>{% if difference_liters == None %}Diferencia informativa{% elif difference_liters < 0 %}Faltante informativo{% elif difference_liters > 0 %}Sobrante informativo{% else %}Sin diferencia{% endif %}</span>
       <strong>{% if difference_amount != None %}{{ difference_amount|floatformat:2 }} L{% else %}Pendiente{% endif %}</strong>
@@ -23,26 +24,25 @@
     <article class="metric"><span>Resultado de báscula</span><strong>{% if record and record.status == 'VALIDATED' %}{{ record.get_result_display }}{% else %}Pendiente de guardar{% endif %}</strong></article>
   </section>
   <dl class="detail-grid">
-    <div><dt>Densidad (kg/L)</dt><dd>{% if record.density_kg_l %}{{ record.density_kg_l }}{% else %}No registrada{% endif %}</dd></div>
     <div><dt>Tolerancia</dt><dd>{% if record %}{{ record.tolerance_percent }} %{% else %}0.500 %{% endif %}</dd></div>
-    <div><dt>Recibidos de leche</dt><dd>{{ milk_receipt_count }} en el recorrido</dd></div>
+    <div><dt>Recibidos de {{ product_label }}</dt><dd>{% if trip.product.family == "WHEY" %}{{ whey_receipt_count }}{% else %}{{ milk_receipt_count }}{% endif %} en el recorrido</dd></div>
     <div><dt>Fecha de báscula</dt><dd>{% if record %}{{ record.weighed_at|date:"d/m/Y H:i" }}{% else %}Pendiente{% endif %}</dd></div>
   </dl>
-  <p class="help-text">Los litros de báscula se comparan con los recibidos confirmados de leche. La diferencia indica posibles faltantes o sobrantes y es únicamente informativa.</p>
+  <p class="help-text">Los litros de báscula se comparan con los recibidos confirmados de {{ product_label }}. La diferencia indica posibles faltantes o sobrantes y es únicamente informativa.</p>
 </section>
 
 {% if record and record.status == 'VALIDATED' %}
 <section class="panel">
-  <div class="panel-header"><div><h2>Registro guardado</h2><p class="help-text">Guardado por {{ record.validated_by.get_full_name|default:record.validated_by.username }} el {{ record.validated_at|date:"d/m/Y H:i" }}. Los informes ya usan los litros reales de leche.</p></div></div>
+  <div class="panel-header"><div><h2>Registro guardado</h2><p class="help-text">Guardado por {{ record.validated_by.get_full_name|default:record.validated_by.username }} el {{ record.validated_at|date:"d/m/Y H:i" }}. Los informes ya usan los litros reales de {{ product_label }}.</p></div></div>
   <dl class="detail-grid">
-    <div><dt>Tiquete</dt><dd>{{ record.scale_ticket|default:"Sin número" }}</dd></div><div><dt>Fecha de medición</dt><dd>{{ record.weighed_at|date:"d/m/Y H:i" }}</dd></div><div><dt>Observaciones</dt><dd>{{ record.laboratory_notes|default:"Sin observaciones" }}</dd></div><div><dt>Varianza porcentual</dt><dd>{{ record.variance_percent|floatformat:4 }} %</dd></div>
+    <div><dt>Fecha de medición</dt><dd>{{ record.weighed_at|date:"d/m/Y H:i" }}</dd></div><div><dt>Observaciones</dt><dd>{{ record.laboratory_notes|default:"Sin observaciones" }}</dd></div><div><dt>Diferencia porcentual</dt><dd>{{ record.variance_percent|floatformat:4 }} %</dd></div>
   </dl>
 </section>
 {% endif %}
 
 {% if module_access.weighbridge == 'EDIT' %}
 <section class="panel form-panel">
-  <div class="panel-header"><div><h2>{% if record and record.status == 'VALIDATED' %}Corregir registro{% else %}Datos de báscula{% endif %}</h2><p class="help-text">Ingrese los litros de leche medidos directamente. La densidad se guarda como referencia. Al guardar y aprobar, el registro se incorpora al dashboard y los informes.</p></div></div>
+  <div class="panel-header"><div><h2>{% if record and record.status == 'VALIDATED' %}Corregir registro{% else %}Datos de báscula{% endif %}</h2><p class="help-text">Ingrese únicamente los litros reales de {{ product_label }}. Al guardar y aprobar, se comparan con lo registrado por el conductor y se actualizan los informes.</p></div></div>
   {% if record.correction_reason %}<div class="message message-warning"><strong>Motivo de corrección:</strong> {{ record.correction_reason }}</div>{% endif %}
   <form method="post" novalidate>{% csrf_token %}
     {% if form.non_field_errors %}<div class="form-errors">{{ form.non_field_errors }}</div>{% endif %}
@@ -54,5 +54,5 @@
 <section class="panel"><h2>Datos de báscula</h2><p>El registro está pendiente de guardar nuevamente.</p></section>
 {% endif %}
 
-{% if revisions %}<section class="panel"><div class="panel-header"><h2>Historial de registros</h2></div><div class="table-wrap"><table><thead><tr><th>Revisión</th><th>Fecha</th><th>Responsable</th><th>Leche en recibidos</th><th>Litros reales de leche</th><th>Varianza</th><th>Resultado</th><th>Motivo de corrección</th></tr></thead><tbody>{% for revision in revisions %}<tr><td>#{{ revision.revision_number }}</td><td>{{ revision.validated_at|date:"d/m/Y H:i" }}</td><td>{{ revision.validated_by.get_full_name|default:revision.validated_by.username }}</td><td>{{ revision.collected_liters|floatformat:2 }}</td><td>{{ revision.actual_liters|floatformat:2 }}</td><td>{{ revision.variance_liters|floatformat:2 }} L</td><td>{{ revision.get_result_display }}</td><td>{{ revision.correction_reason|default:"Registro inicial" }}</td></tr>{% endfor %}</tbody></table></div></section>{% endif %}
+{% if revisions %}<section class="panel"><div class="panel-header"><h2>Historial de registros</h2></div><div class="table-wrap"><table><thead><tr><th>Revisión</th><th>Fecha</th><th>Responsable</th><th>Litros de {{ product_label }} registrados por conductor</th><th>Litros reales en báscula</th><th>Diferencia</th><th>Resultado</th><th>Motivo de corrección</th></tr></thead><tbody>{% for revision in revisions %}<tr><td>#{{ revision.revision_number }}</td><td>{{ revision.validated_at|date:"d/m/Y H:i" }}</td><td>{{ revision.validated_by.get_full_name|default:revision.validated_by.username }}</td><td>{{ revision.collected_liters|floatformat:2 }}</td><td>{{ revision.actual_liters|floatformat:2 }}</td><td>{{ revision.variance_liters|floatformat:2 }} L</td><td>{{ revision.get_result_display }}</td><td>{{ revision.correction_reason|default:"Registro inicial" }}</td></tr>{% endfor %}</tbody></table></div></section>{% endif %}
 {% endblock %}

@@ -265,42 +265,37 @@ class TripReopenForm(forms.Form):
 
 class WeighbridgeRecordForm(StyledModelForm):
     measured_liters = forms.DecimalField(
-        label="Litros de leche en báscula", max_digits=14, decimal_places=2, min_value=0,
+        label="Litros reales en báscula", max_digits=14, decimal_places=2, min_value=0,
         widget=forms.NumberInput(attrs={"step": "0.01", "min": "0"}),
     )
 
     class Meta:
         model = WeighbridgeRecord
-        fields = ["measured_liters", "density_kg_l", "weighed_at", "scale_ticket", "tolerance_percent", "laboratory_notes", "correction_reason"]
+        fields = ["measured_liters", "tolerance_percent", "laboratory_notes", "correction_reason"]
         labels = {
-            "density_kg_l": "Densidad de la leche (kg/L)",
-            "weighed_at": "Fecha y hora de la medición",
-            "scale_ticket": "Número de tiquete de báscula",
             "tolerance_percent": "Tolerancia permitida (%)",
-            "laboratory_notes": "Observaciones de laboratorio",
+            "laboratory_notes": "Observaciones (opcional)",
             "correction_reason": "Motivo de corrección",
         }
         help_texts = {
-            "density_kg_l": "Dato de referencia; los litros reales se ingresan directamente y no se recalculan con la densidad.",
-            "tolerance_percent": "La diferencia dentro de este porcentaje se considera en tolerancia.",
+            "tolerance_percent": "La diferencia se muestra como informativa; no impide aprobar el pesaje.",
             "correction_reason": "Obligatorio al modificar un registro ya guardado.",
         }
         widgets = {
-            "density_kg_l": forms.NumberInput(attrs={"step": "0.0001", "min": "0.9000", "max": "1.2000"}),
-            "weighed_at": forms.DateTimeInput(attrs={"type": "datetime-local"}, format="%Y-%m-%dT%H:%M"),
             "tolerance_percent": forms.NumberInput(attrs={"step": "0.001", "min": "0", "max": "100"}),
             "laboratory_notes": forms.Textarea(attrs={"rows": 4}),
             "correction_reason": forms.Textarea(attrs={"rows": 2}),
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, trip=None, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["weighed_at"].input_formats = ["%Y-%m-%dT%H:%M"]
+        family = trip.product.family if trip else "MILK"
+        product_label = "suero" if family == "WHEY" else "leche"
+        self.fields["measured_liters"].label = f"Litros de {product_label} en báscula"
+        self.fields["laboratory_notes"].required = False
         self.fields["correction_reason"].required = self.instance.status == WeighbridgeRecord.Status.VALIDATED
         if self.instance.status == WeighbridgeRecord.Status.VALIDATED:
             self.fields["correction_reason"].help_text = "Explique el error que corrige. Mínimo ocho caracteres."
-        if not self.is_bound and self.instance._state.adding:
-            self.initial["weighed_at"] = timezone.localtime()
         if not self.is_bound and self.instance.measured_liters is None:
             self.initial["measured_liters"] = self.instance.actual_liters
 

@@ -3,20 +3,29 @@
 {% block content %}
 {% include "operations/product_filter.html" %}
 <section class="page-header">
-  <div class="module-title">{% include "includes/module_icon.html" with icon="scale" tone="navy" %}<div><p class="eyebrow">LABORATORIO</p><h1>Cierre real de báscula</h1><p>Recorridos cerrados pendientes o validados por laboratorio.</p></div></div><div class="page-actions"><a class="button button-secondary" href="{% url 'operations:schedule_list' %}">Ver programaciones</a></div>
+  <div class="module-title">{% include "includes/module_icon.html" with icon="scale" tone="navy" %}<div><p class="eyebrow">LABORATORIO</p><h1>Cierre real de báscula</h1><p>Apruebe el pesaje y contraste los litros reales con los registrados por el conductor.</p></div></div><div class="page-actions"><a class="button button-secondary" href="{% url 'operations:schedule_list' %}">Ver programaciones</a></div>
 </section>
 <section class="panel">
+  <form method="get" class="form-actions">
+    {% if request.GET.product %}<input type="hidden" name="product" value="{{ request.GET.product }}">{% endif %}
+    <label for="weighbridge-day">Día de cierre</label>
+    <input class="form-control" id="weighbridge-day" type="date" name="day" value="{{ selected_day|date:'Y-m-d' }}" required>
+    <button class="button button-secondary" type="submit">Consultar día</button>
+    <button class="button button-primary" type="submit" name="export" value="xlsx">Exportar día Excel</button>
+  </form>
+  {% if invalid_day %}<p class="message message-error">Seleccione una fecha válida.</p>{% endif %}
   <div class="table-wrap"><table>
-    <thead><tr><th>Cierre</th><th>Ruta</th><th>Vehículo</th><th>Conductor</th><th>Estado</th><th>Litros reales de leche</th><th>Varianza</th><th></th></tr></thead>
+    <thead><tr><th>Cierre</th><th>Ruta</th><th>Vehículo</th><th>Conductor</th><th>Producto</th><th>Registrados por conductor</th><th>Reales en báscula</th><th>Estado</th><th>Diferencia</th><th></th></tr></thead>
     <tbody>{% for trip in trips %}
       <tr>
-        <td>{{ trip.ended_at|date:"d/m/Y H:i" }}</td><td>{{ trip.route.name }}</td><td>{{ trip.vehicle.plate }}</td><td>{{ trip.driver.get_full_name|default:trip.driver.username }}</td>
+        <td>{{ trip.ended_at|date:"d/m/Y H:i" }}</td><td>{{ trip.route.name }}</td><td>{{ trip.vehicle.plate }}</td><td>{{ trip.driver.get_full_name|default:trip.driver.username }}</td><td>{{ trip.product.name }}</td>
+        <td>{{ trip.reported_liters|default_if_none:"0.00"|floatformat:2 }} L</td>
+        <td>{% if trip.weighbridge_record.actual_liters != None %}{{ trip.weighbridge_record.actual_liters|floatformat:2 }} L{% elif trip.weighbridge_record.measured_liters != None %}{{ trip.weighbridge_record.measured_liters|floatformat:2 }} L{% else %}—{% endif %}</td>
         <td>{% if trip.weighbridge_record %}<span class="badge {% if trip.weighbridge_record.status == 'VALIDATED' %}badge-success{% else %}badge-warning{% endif %}">{{ trip.weighbridge_record.get_status_display }}</span>{% else %}<span class="badge badge-warning">Sin registrar</span>{% endif %}</td>
-        <td>{% if trip.weighbridge_record.actual_liters != None %}{{ trip.weighbridge_record.actual_liters|floatformat:2 }} L{% else %}—{% endif %}</td>
         <td>{% if trip.weighbridge_record.variance_liters != None %}{{ trip.weighbridge_record.variance_liters|floatformat:2 }} L · {{ trip.weighbridge_record.get_result_display }}{% else %}—{% endif %}</td>
         <td><a class="button button-secondary" href="{% url 'operations:weighbridge_record' trip.pk %}">{% if trip.weighbridge_record %}Ver registro{% else %}Registrar{% endif %}</a></td>
       </tr>
-    {% empty %}<tr><td colspan="8" class="empty">No hay recorridos cerrados.</td></tr>{% endfor %}</tbody>
+    {% empty %}<tr><td colspan="10" class="empty">No hay recorridos cerrados para este día.</td></tr>{% endfor %}</tbody>
   </table></div>
   {% include "includes/pagination.html" %}
 </section>

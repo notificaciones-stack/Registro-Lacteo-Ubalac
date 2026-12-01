@@ -1,10 +1,12 @@
 from decimal import Decimal
 from datetime import timedelta
+from io import BytesIO
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
+from openpyxl import load_workbook
 
 from apps.accounts.models import User
 from apps.dashboard.reports import report_data
@@ -40,7 +42,7 @@ class WeighbridgeTests(TestCase):
     def draft(self):
         return save_weighbridge_draft(
             trip=self.trip,
-            values={"measured_liters": Decimal("1000.00"), "density_kg_l": Decimal("1.0300"), "weighed_at": timezone.now(), "scale_ticket": "BAS-001", "tolerance_percent": Decimal("0.500"), "laboratory_notes": "Muestra conforme"},
+            values={"measured_liters": Decimal("1000.00"), "tolerance_percent": Decimal("0.500"), "laboratory_notes": "Muestra conforme"},
             user=self.lab,
         )
 
@@ -50,7 +52,7 @@ class WeighbridgeTests(TestCase):
         self.assertEqual(record.variance_liters, Decimal("50.00"))
         self.assertEqual(record.result, WeighbridgeRecord.Result.GAIN)
         self.assertEqual(record.revisions.count(), 1)
-        self.assertEqual(record.revisions.get().density_kg_l, Decimal("1.0300"))
+        self.assertIsNone(record.revisions.get().density_kg_l)
         validate_weighbridge(record=record, user=self.lab)
         self.assertEqual(record.revisions.count(), 1)
         data = report_data({"start": timezone.localdate(), "end": timezone.localdate()})
@@ -60,13 +62,15 @@ class WeighbridgeTests(TestCase):
         self.assertEqual(data["weighbridge_count"], 1)
         self.client.force_login(self.lab)
         page = self.client.get(reverse("operations:weighbridge_record", kwargs={"trip_id": self.trip.pk}))
-        self.assertContains(page, "Litros reales")
+        self.assertContains(page, "Litros de leche en báscula")
         self.assertContains(page, "1000,00")
         self.assertContains(page, "Ficha técnica del recorrido")
         self.assertContains(page, "Leche recolectada")
         self.assertContains(page, "Sobrante informativo")
         self.assertContains(page, "no bloquea la aprobación")
-        self.assertContains(page, "1.0300")
+        self.assertNotContains(page, "Densidad")
+        self.assertNotContains(page, "tiquete")
+        self.assertNotContains(page, "scale_ticket")
         self.assertNotContains(page, "Peso bruto")
         self.assertNotContains(page, "Tara")
 
@@ -76,9 +80,6 @@ class WeighbridgeTests(TestCase):
             reverse("operations:weighbridge_record", kwargs={"trip_id": self.trip.pk}),
             {
                 "measured_liters": "1000.00",
-                "density_kg_l": "1.0300",
-                "weighed_at": timezone.localtime().strftime("%Y-%m-%dT%H:%M"),
-                "scale_ticket": "BAS-002",
                 "tolerance_percent": "0.500",
                 "laboratory_notes": "Muestra conforme",
             },
@@ -87,7 +88,7 @@ class WeighbridgeTests(TestCase):
         record = WeighbridgeRecord.objects.get(trip=self.trip)
         self.assertEqual(record.status, WeighbridgeRecord.Status.VALIDATED)
         self.assertEqual(record.actual_liters, Decimal("1000.00"))
-        self.assertEqual(record.density_kg_l, Decimal("1.0300"))
+        self.assertIsNone(record.density_kg_l)
         validation_response = self.client.post(reverse("operations:weighbridge_validate", kwargs={"pk": record.pk}))
         self.assertEqual(validation_response.status_code, 302)
         self.assertEqual(record.revisions.count(), 1)
@@ -97,8 +98,6 @@ class WeighbridgeTests(TestCase):
             reverse("operations:weighbridge_record", kwargs={"trip_id": self.trip.pk}),
             {
                 "measured_liters": "980.00",
-                "weighed_at": timezone.localtime().strftime("%Y-%m-%dT%H:%M"),
-                "scale_ticket": "BAS-002",
                 "tolerance_percent": "0.500",
                 "laboratory_notes": "Muestra corregida",
                 "correction_reason": "Error digitado",
@@ -116,12 +115,12 @@ class WeighbridgeTests(TestCase):
         with self.assertRaisesMessage(ValidationError, "motivo de corrección"):
             save_weighbridge_draft(
                 trip=self.trip,
-                values={"measured_liters": Decimal("950.00"), "weighed_at": timezone.now(), "scale_ticket": "BAS-001", "tolerance_percent": Decimal("0.500"), "laboratory_notes": "Muestra conforme"},
+                values={"measured_liters": Decimal("950.00"), "tolerance_percent": Decimal("0.500"), "laboratory_notes": "Muestra conforme"},
                 user=self.lab,
             )
         record = save_weighbridge_draft(
             trip=self.trip,
-            values={"measured_liters": Decimal("950.00"), "weighed_at": timezone.now(), "scale_ticket": "BAS-001", "tolerance_percent": Decimal("0.500"), "laboratory_notes": "Muestra conforme", "correction_reason": "Error de digitación"},
+            values={"measured_liters": Decimal("950.00"), "tolerance_percent": Decimal("0.500"), "laboratory_notes": "Muestra conforme", "correction_reason": "Error de digitación"},
             user=self.lab,
         )
         record.refresh_from_db()
@@ -130,6 +129,51 @@ class WeighbridgeTests(TestCase):
         self.assertEqual(record.revisions.count(), 2)
         self.assertEqual(record.revisions.get(revision_number=1).actual_liters, Decimal("1000.00"))
         self.assertEqual(record.revisions.get(revision_number=2).correction_reason, "Error de digitación")
+
+    def test_whey_only_can_be_approved_and_exported_for_the_day(self):
+        whey = CollectionProduct.objects.get(code="suero")
+        self.producer.products.add(whey)
+        self.receipt.delete()
+        self.trip.product = whey
+        self.trip.save(update_fields=["product", "updated_at"])
+        create_receipt(
+            user=self.driver, producer=self.producer, vehicle=self.vehicle, product=whey,
+            collected_at=self.trip.started_at + timedelta(minutes=10), liters="20.00",
+        )
+        self.client.force_login(self.lab)
+        response = self.client.post(
+            reverse("operations:weighbridge_record", kwargs={"trip_id": self.trip.pk}),
+            {"measured_liters": "22.00", "tolerance_percent": "0.500", "laboratory_notes": ""},
+        )
+        self.assertEqual(response.status_code, 302)
+        record = WeighbridgeRecord.objects.get(trip=self.trip)
+        self.assertEqual(record.status, WeighbridgeRecord.Status.VALIDATED)
+        self.assertEqual(record.collected_liters, Decimal("20.00"))
+        self.assertEqual(record.actual_liters, Decimal("22.00"))
+        data = report_data({"start": timezone.localdate(), "end": timezone.localdate()})
+        self.assertEqual(data["total_liters"], Decimal("22.00"))
+        self.assertEqual(data["operational_liters"], Decimal("20.00"))
+        dashboard = self.client.get(reverse("dashboard:index"))
+        self.assertEqual(dashboard.context["month_liters"].quantize(Decimal("0.01")), Decimal("22.00"))
+
+        page = self.client.get(reverse("operations:weighbridge_record", kwargs={"trip_id": self.trip.pk}))
+        self.assertContains(page, "Litros de suero en báscula")
+        self.assertNotContains(page, "Densidad")
+        self.assertNotContains(page, "Número de tiquete")
+        listing = self.client.get(reverse("operations:weighbridge_list"), {"day": timezone.localdate().isoformat()})
+        self.assertContains(listing, "20,00")
+        self.assertContains(listing, "22,00")
+
+        export = self.client.get(
+            reverse("operations:weighbridge_list"),
+            {"day": timezone.localdate().isoformat(), "export": "xlsx"},
+        )
+        self.assertEqual(export.status_code, 200)
+        workbook = load_workbook(BytesIO(export.content), read_only=True, data_only=True)
+        sheet = workbook["Báscula diaria"]
+        self.assertEqual(sheet["F2"].value, 20)
+        self.assertEqual(sheet["G2"].value, 22)
+        self.assertEqual(sheet["H2"].value, 2)
 
     def test_whey_is_not_adjusted_by_milk_weighbridge_and_dashboard_uses_real_total(self):
         whey = CollectionProduct.objects.get(code="suero")

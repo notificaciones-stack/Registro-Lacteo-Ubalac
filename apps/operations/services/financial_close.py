@@ -44,12 +44,12 @@ def freeze_period(period, actor, request=None):
     if receipts.filter(trip__isnull=False, product__family="MILK").order_by().values("trip", "producer", "product").annotate(n=Count("pk")).filter(n__gt=1).exists():
         raise ValidationError("Hay recibidos duplicados de leche. Resuelva las alertas antes de cerrar.")
     rows, totals = [], dict.fromkeys(("liters", "gross", "deductions", "taxes", "net"), Decimal(0))
-    for item in receipts.select_related("producer", "product", "trip__weighbridge_record", "route", "vehicle").order_by("collected_at", "pk"):
+    for item in receipts.select_related("producer", "product", "trip__product", "trip__weighbridge_record", "route", "vehicle").order_by("collected_at", "pk"):
         scale = getattr(item.trip, "weighbridge_record", None)
         if scale and scale.status != "VALIDATED":
             raise ValidationError(f"Báscula pendiente para {item.internal_number}.")
         if scale and scale.status == "VALIDATED" and (
-            scale.measured_liters is None or item.product.family == "MILK"
+            scale.measured_liters is None or item.product.family == item.trip.product.family
         ):
             liters = item.liters * scale.allocation_factor
         else:

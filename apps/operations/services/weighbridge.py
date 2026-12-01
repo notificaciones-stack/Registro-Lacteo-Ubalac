@@ -54,26 +54,30 @@ def save_weighbridge_draft(*, trip, values, user, request=None):
 def validate_weighbridge(*, record, user, request=None):
     if not _allowed(user, LAB_ROLES):
         raise PermissionDenied("No tiene permiso para validar la báscula.")
-    RouteTrip.objects.select_for_update().get(pk=record.trip_id)
-    locked = WeighbridgeRecord.objects.select_for_update(of=("self",)).select_related("trip").get(pk=record.pk)
+    trip = RouteTrip.objects.select_for_update().select_related("product").get(pk=record.trip_id)
+    locked = WeighbridgeRecord.objects.select_for_update(of=("self",)).select_related("trip", "trip__product").get(pk=record.pk)
     if locked.status == WeighbridgeRecord.Status.VALIDATED:
         return locked
     if locked.trip.ended_at is None:
         raise ValidationError("El recorrido debe estar cerrado.")
     if locked.measured_liters is None:
-        raise ValidationError("Guarde los litros registrados en báscula antes de validar.")
+        raise ValidationError("Ingrese los litros reales medidos en báscula antes de aprobar.")
+    family = trip.product.family
+    if family not in {"MILK", "WHEY"}:
+        raise ValidationError("El producto del recorrido no permite registrar un pesaje.")
     receipts = MilkReceipt.objects.select_for_update().filter(
-        trip=locked.trip, status=MilkReceipt.Status.CONFIRMED, product__family="MILK",
+        trip=locked.trip, status=MilkReceipt.Status.CONFIRMED, product__family=family,
     )
     duplicates = receipts.values("producer_id", "product_id").annotate(total=Count("id")).filter(total__gt=1)
-    if duplicates.exists():
+    if family == "MILK" and duplicates.exists():
         raise ValidationError("Primero revise las alertas de recibidos repetidos de este recorrido.")
     collected = receipts.aggregate(total=Sum("liters"))["total"] or Decimal("0")
-    if collected <= 0:
-        raise ValidationError("El recorrido no tiene litros de leche confirmados para comparar.")
     actual = locked.measured_liters
     variance = (actual - collected).quantize(Q2, rounding=ROUND_HALF_UP)
-    variance_percent = ((variance / collected) * Decimal("100")).quantize(Q4, rounding=ROUND_HALF_UP)
+    variance_percent = (
+        ((variance / collected) * Decimal("100")).quantize(Q4, rounding=ROUND_HALF_UP)
+        if collected else (Decimal("100.0000") if actual else Decimal("0.0000"))
+    )
     threshold = collected * locked.tolerance_percent / Decimal("100")
     result = WeighbridgeRecord.Result.LOSS if variance < -threshold else WeighbridgeRecord.Result.GAIN if variance > threshold else WeighbridgeRecord.Result.BALANCED
     now = timezone.now()
@@ -81,7 +85,10 @@ def validate_weighbridge(*, record, user, request=None):
     locked.actual_liters = actual
     locked.variance_liters = variance
     locked.variance_percent = variance_percent
-    locked.allocation_factor = (actual / collected).quantize(Q8, rounding=ROUND_HALF_UP)
+    locked.allocation_factor = (
+        (actual / collected).quantize(Q8, rounding=ROUND_HALF_UP)
+        if collected else Decimal("1.00000000")
+    )
     locked.result = result
     locked.status = WeighbridgeRecord.Status.VALIDATED
     locked.validated_by = user
