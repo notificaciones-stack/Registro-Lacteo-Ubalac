@@ -40,13 +40,13 @@
     <div class="panel-header"><h2>Últimos recibidos</h2><a href="{% url 'operations:receipt_list' %}">Ver todos</a></div>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Número</th><th>Productor</th><th>Vehículo</th><th>Litros</th><th>Fecha</th></tr></thead>
+        <thead><tr><th>Número</th><th>Productor</th><th>Vehículo</th><th>Litros reales</th><th>Fecha</th></tr></thead>
         <tbody>
           {% for receipt in recent_receipts %}
             <tr>
               <td><a href="{% url 'operations:receipt_detail' receipt.pk %}">{{ receipt.internal_number }}</a></td>
               <td>{{ receipt.producer.name }}</td><td>{{ receipt.vehicle.plate }}</td>
-              <td>{{ receipt.liters|floatformat:2 }}</td><td>{{ receipt.collected_at|date:"d/m/Y H:i" }}</td>
+              <td>{{ receipt.effective_liters|floatformat:2 }}</td><td>{{ receipt.collected_at|date:"d/m/Y H:i" }}</td>
             </tr>
           {% empty %}<tr><td colspan="5" class="empty">Aún no hay recibidos registrados.</td></tr>{% endfor %}
         </tbody>

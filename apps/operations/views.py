@@ -541,11 +541,11 @@ class WeighbridgeRecordView(RoleRequiredMixin, FormView):
 
     def form_valid(self, form):
         try:
-            self.record = save_weighbridge_draft(trip=self.trip, values={field: form.cleaned_data[field] for field in form._meta.fields}, user=self.request.user, request=self.request)
+            self.record = save_weighbridge_draft(trip=self.trip, values=form.cleaned_data, user=self.request.user, request=self.request)
         except ValidationError as exc:
             form.add_error(None, exc)
             return self.form_invalid(form)
-        messages.success(self.request, "Pesaje guardado. Revise los valores y valide para incorporarlos a los informes.")
+        messages.success(self.request, "Registro de leche guardado. Los litros reales ya se reflejan en el dashboard y los informes.")
         return HttpResponseRedirect(reverse("operations:weighbridge_record", kwargs={"trip_id": self.trip.pk}))
 
 
@@ -559,7 +559,7 @@ class WeighbridgeValidateView(RoleRequiredMixin, View):
         except ValidationError as exc:
             messages.error(request, "; ".join(exc.messages))
         else:
-            messages.success(request, "Báscula validada. Los informes ya utilizan los litros reales.")
+            messages.success(request, "Registro actualizado. Los informes ya utilizan los litros reales.")
         return HttpResponseRedirect(reverse("operations:weighbridge_record", kwargs={"trip_id": record.trip_id}))
 
 

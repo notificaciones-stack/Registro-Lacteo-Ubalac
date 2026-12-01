@@ -32,7 +32,10 @@ def save_weighbridge_draft(*, trip, values, user, request=None):
         raise ValidationError("El recorrido debe estar cerrado antes de registrar la báscula.")
     record = WeighbridgeRecord.objects.select_for_update().filter(trip=trip).first()
     if record and record.status == WeighbridgeRecord.Status.VALIDATED:
-        raise ValidationError("El registro está validado. Administración debe habilitar una corrección.")
+        reason = (values.get("correction_reason") or "").strip()
+        if len(reason) < 8:
+            raise ValidationError("Indique un motivo de corrección de al menos ocho caracteres.")
+        record.status = WeighbridgeRecord.Status.DRAFT
     if values.get("measured_liters") is None:
         raise ValidationError("Ingrese los litros registrados en báscula.")
     created = record is None
@@ -44,7 +47,7 @@ def save_weighbridge_draft(*, trip, values, user, request=None):
     record.save()
     record_event(actor=user, action=AuditEvent.Action.CREATE if created else AuditEvent.Action.UPDATE, instance=record,
                  changes={"status": record.status, "measured_liters": str(record.measured_liters)}, request=request)
-    return record
+    return validate_weighbridge(record=record, user=user, request=request)
 
 
 @transaction.atomic
@@ -59,13 +62,15 @@ def validate_weighbridge(*, record, user, request=None):
         raise ValidationError("El recorrido debe estar cerrado.")
     if locked.measured_liters is None:
         raise ValidationError("Guarde los litros registrados en báscula antes de validar.")
-    receipts = MilkReceipt.objects.select_for_update().filter(trip=locked.trip, status=MilkReceipt.Status.CONFIRMED)
-    duplicates = receipts.filter(product__family="MILK").values("producer_id", "product_id").annotate(total=Count("id")).filter(total__gt=1)
+    receipts = MilkReceipt.objects.select_for_update().filter(
+        trip=locked.trip, status=MilkReceipt.Status.CONFIRMED, product__family="MILK",
+    )
+    duplicates = receipts.values("producer_id", "product_id").annotate(total=Count("id")).filter(total__gt=1)
     if duplicates.exists():
         raise ValidationError("Primero revise las alertas de recibidos repetidos de este recorrido.")
     collected = receipts.aggregate(total=Sum("liters"))["total"] or Decimal("0")
     if collected <= 0:
-        raise ValidationError("El recorrido no tiene litros confirmados para comparar.")
+        raise ValidationError("El recorrido no tiene litros de leche confirmados para comparar.")
     actual = locked.measured_liters
     variance = (actual - collected).quantize(Q2, rounding=ROUND_HALF_UP)
     variance_percent = ((variance / collected) * Decimal("100")).quantize(Q4, rounding=ROUND_HALF_UP)

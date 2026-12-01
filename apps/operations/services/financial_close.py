@@ -48,7 +48,12 @@ def freeze_period(period, actor, request=None):
         scale = getattr(item.trip, "weighbridge_record", None)
         if scale and scale.status != "VALIDATED":
             raise ValidationError(f"Báscula pendiente para {item.internal_number}.")
-        liters = item.liters * scale.allocation_factor if scale and scale.status == "VALIDATED" else item.liters
+        if scale and scale.status == "VALIDATED" and (
+            scale.measured_liters is None or item.product.family == "MILK"
+        ):
+            liters = item.liters * scale.allocation_factor
+        else:
+            liters = item.liters
         values = receipt_amounts(item, liters)
         if not values["priced"]:
             raise ValidationError(f"Falta precio vigente para {item.internal_number}.")

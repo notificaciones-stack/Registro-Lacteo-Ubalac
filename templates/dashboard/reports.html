@@ -28,7 +28,7 @@
     <section class="report-kpis" aria-label="Indicadores del periodo">
       <article class="metric"><span>Litros reales para informes</span><strong>{{ total_liters|floatformat:2 }}</strong></article>
       <article class="metric"><span>Litros operativos originales</span><strong>{{ operational_liters|floatformat:2 }}</strong></article>
-      <article class="metric"><span>Varianza de báscula</span><strong>{{ total_variance|floatformat:2 }} L</strong><small>{{ weighbridge_count }} validaciones</small></article>
+      <article class="metric"><span>Varianza de báscula</span><strong>{{ total_variance|floatformat:2 }} L</strong><small>{{ weighbridge_count }} registros</small></article>
       <article class="metric"><span>Recibidos confirmados</span><strong>{{ receipt_count }}</strong></article>
       <article class="metric"><span>Recorridos cerrados</span><strong>{{ completed_count }}</strong></article>
       <article class="metric"><span>Mayor productor</span><strong class="metric-name">{{ top_producer.producer__name|default:"Sin registros" }}</strong></article>

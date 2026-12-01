@@ -7,7 +7,7 @@
 </section>
 <section class="panel">
   <div class="table-wrap"><table>
-    <thead><tr><th>Cierre</th><th>Ruta</th><th>Vehículo</th><th>Conductor</th><th>Estado</th><th>Litros reales</th><th>Varianza</th><th></th></tr></thead>
+    <thead><tr><th>Cierre</th><th>Ruta</th><th>Vehículo</th><th>Conductor</th><th>Estado</th><th>Litros reales de leche</th><th>Varianza</th><th></th></tr></thead>
     <tbody>{% for trip in trips %}
       <tr>
         <td>{{ trip.ended_at|date:"d/m/Y H:i" }}</td><td>{{ trip.route.name }}</td><td>{{ trip.vehicle.plate }}</td><td>{{ trip.driver.get_full_name|default:trip.driver.username }}</td>

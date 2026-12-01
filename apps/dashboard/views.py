@@ -25,6 +25,10 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         today = timezone.localdate()
         effective = Case(
             When(trip__weighbridge_record__status=WeighbridgeRecord.Status.VALIDATED,
+                 trip__weighbridge_record__measured_liters__isnull=False, product__family="MILK",
+                 then=ExpressionWrapper(F("liters") * F("trip__weighbridge_record__allocation_factor"), output_field=DecimalField(max_digits=18, decimal_places=8))),
+            When(trip__weighbridge_record__status=WeighbridgeRecord.Status.VALIDATED,
+                 trip__weighbridge_record__measured_liters__isnull=True,
                  then=ExpressionWrapper(F("liters") * F("trip__weighbridge_record__allocation_factor"), output_field=DecimalField(max_digits=18, decimal_places=8))),
             default=F("liters"), output_field=DecimalField(max_digits=18, decimal_places=8),
         )
