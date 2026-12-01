@@ -99,6 +99,58 @@ class PlanningWorkflowTests(TestCase):
         self.assertIsNone(plate.driver_id)
         self.assertEqual(RouteSchedule.objects.get().vehicle_id, plate.pk)
 
+    def test_producer_without_master_route_can_be_searched_and_assigned(self):
+        producer = Producer.objects.create(
+            name="Productor sin ruta", farm_name="Finca independiente",
+            fiscal_category=Producer.FiscalCategory.SMALL,
+        )
+        milk = CollectionProduct.objects.get(code="leche")
+        ProducerProduct.objects.create(producer=producer, product=milk)
+
+        page = self.client.get(reverse("operations:schedule_create"))
+        catalog_producer = next(
+            item for item in page.context["catalog"]["producers"] if item["id"] == str(producer.pk)
+        )
+        self.assertEqual(catalog_producer["route"], "")
+        self.assertIn("MILK", catalog_producer["products"])
+        self.assertContains(page, "sin ruta en su ficha")
+
+        routes = [str(self.routes[0].pk), str(self.routes[1].pk)]
+        response = self.post_plan(self.row(0, routes=routes, producers=[str(producer.pk)]))
+        self.assertEqual(response.status_code, 302)
+        schedule = RouteSchedule.objects.get()
+        self.assertEqual(list(schedule.producers.all()), [producer])
+        self.assertEqual(schedule.producer_routes[str(producer.pk)], routes[0])
+        producer.refresh_from_db()
+        self.assertIsNone(producer.assigned_route_id)
+
+    def test_schedule_editor_can_add_unrouted_producer_to_multiroute_plan(self):
+        self.assertEqual(self.post_plan(self.row()).status_code, 302)
+        schedule = RouteSchedule.objects.get()
+        producer = Producer.objects.create(
+            name="Productor independiente", farm_name="Finca sin ruta",
+            fiscal_category=Producer.FiscalCategory.SMALL,
+        )
+        milk = CollectionProduct.objects.get(code="leche")
+        ProducerProduct.objects.create(producer=producer, product=milk)
+
+        response = self.client.post(
+            reverse("operations:schedule_update", args=[schedule.pk]),
+            {
+                **self.row(0, routes=[str(self.routes[0].pk), str(self.routes[1].pk)],
+                           producers=[str(self.producers[0].pk), str(producer.pk)]),
+                "scheduled_date": self.day.isoformat(),
+                "status": "PLANNED",
+                "change_reason": "Se agrega productor sin ruta.",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        schedule.refresh_from_db()
+        self.assertEqual(set(schedule.producers.values_list("pk", flat=True)), {self.producers[0].pk, producer.pk})
+        self.assertEqual(schedule.producer_routes[str(producer.pk)], str(self.routes[0].pk))
+        producer.refresh_from_db()
+        self.assertIsNone(producer.assigned_route_id)
+
     def test_programming_editor_needs_no_fleet_write_to_plan_vehicle(self):
         ModuleRule.objects.create(user=self.supervisor, module="vehicles", level="VIEW")
         plate = self.vehicles[0]
@@ -109,7 +161,7 @@ class PlanningWorkflowTests(TestCase):
 
     def test_multiroute_plan_rejects_a_producer_from_an_unselected_route(self):
         result = self.post_plan(self.row(routes=[str(r.pk) for r in self.routes[1:]]))
-        self.assertContains(result, "los productores deben pertenecer")
+        self.assertContains(result, "los productores con ruta asignada deben pertenecer")
         self.assertFalse(RouteSchedule.objects.exists())
 
     def test_batch_email_contains_whole_date_and_exports_typed_tables(self):

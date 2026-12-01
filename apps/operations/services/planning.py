@@ -152,8 +152,8 @@ def save_batched_schedules(*, day, rows, user, send_email, request=None):
             errors.append(f"Asignación {index}: selección inactiva o no disponible (conductor, placa o ruta).")
             continue
         producers = [available["producers"].get(pk) for pk in row["producers"]]
-        if any(p is None or (p.assigned_route_id and p.assigned_route_id not in selected) or (not p.assigned_route_id and len(selected) > 1) for p in producers):
-            errors.append(f"Asignación {index}: los productores deben pertenecer a las rutas seleccionadas; en multirruta cada productor necesita ruta en su ficha.")
+        if any(p is None or (p.assigned_route_id and p.assigned_route_id not in selected) for p in producers):
+            errors.append(f"Asignación {index}: los productores con ruta asignada deben pertenecer a una de las rutas seleccionadas.")
             continue
         incompatible = incompatible_producers(producers, row["collection_type"], configured)
         if incompatible:

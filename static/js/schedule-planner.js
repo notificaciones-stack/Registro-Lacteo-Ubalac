@@ -28,8 +28,8 @@
     const product = selected(row, 'collection_type');
     const reservations = occupied(row);
     const blocked = new Set(reservations.filter(item => item.collection_type === product).flatMap(item => item.producers));
-    const eligible = catalog.producers.filter(p => p.products.includes(product) &&
-      (row.routes.has(p.route) || (!p.route && row.routes.size === 1)) &&
+    const eligible = catalog.producers.filter(p => row.routes.size > 0 && p.products.includes(product) &&
+      (!p.route || row.routes.has(p.route)) &&
       !blocked.has(p.id));
     const allowed = new Set(eligible.map(p => p.id));
     row.producers = new Set([...row.producers].filter(id => allowed.has(id)));

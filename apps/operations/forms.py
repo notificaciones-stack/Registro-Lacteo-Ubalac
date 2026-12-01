@@ -229,7 +229,7 @@ class RouteScheduleForm(StyledModelForm):
             else:
                 values["route"] = routes[0]
                 route_ids = {route.pk for route in routes}
-                if any((p.assigned_route_id and p.assigned_route_id not in route_ids) or (not p.assigned_route_id and len(routes) > 1) for p in values.get("producers", [])):
+                if any(p.assigned_route_id and p.assigned_route_id not in route_ids for p in values.get("producers", [])):
                     self.add_error("producers", "Seleccione productores que pertenezcan a las rutas.")
             if values.get("route"):
                 self.instance.producer_routes = {str(p.pk): str(p.assigned_route_id or values["route"].pk) for p in values.get("producers", [])}

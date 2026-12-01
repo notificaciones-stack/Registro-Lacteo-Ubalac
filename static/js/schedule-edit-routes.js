@@ -26,7 +26,7 @@
     for (const [id, check] of producerChecks) {
       const data = producers.get(id);
       const eligible = routes.size && data?.products.includes(product.value)
-        && (routes.has(data.route) || (!data.route && routes.size === 1));
+        && (!data.route || routes.has(data.route));
       if (!eligible && !(initial && check.checked)) {
         check.checked = false;
         continue;
