@@ -14,7 +14,7 @@ from apps.accounts.models import ModuleRule, User
 from apps.auditlog.models import AuditEvent
 from apps.operations.email_backend import ResendEmailBackend
 from apps.operations.models import (
-    CollectionProduct, DriverProfile, Notification, Producer, ProducerProduct, Route, RouteSchedule, Vehicle,
+    CollectionProduct, DriverProfile, Notification, Producer, ProducerProduct, Route, RouteSchedule, RouteTrip, Vehicle,
 )
 from apps.operations.services.planning import tomorrow
 from apps.operations.services.schedule_xlsx import XLSX_CONTENT_TYPE
@@ -285,6 +285,59 @@ class PlanningWorkflowTests(TestCase):
         self.assertContains(self.client.get(reverse("operations:schedule_detail", args=[item.pk])), "Turno AM → Turno PM")
         self.assertEqual(self.client.post(url, post).status_code, 302)
         self.assertEqual(item.history.count(), 2)
+
+    def test_day_overview_offers_actions_for_the_reserved_turn(self):
+        self.assertEqual(self.post_plan(self.row(), self.row(1, shift="NIGHT")).status_code, 302)
+        morning = RouteSchedule.objects.get(shift="DAY")
+        edit_url = reverse("operations:schedule_update", args=[morning.pk])
+        cancel_url = reverse("operations:schedule_cancel", args=[morning.pk])
+        page = self.client.get(reverse("operations:schedule_create"), {"date": self.day.isoformat()})
+        self.assertContains(page, "Asignaciones guardadas para la fecha")
+        self.assertContains(page, "Seleccionar todos los disponibles")
+        self.assertContains(page, edit_url)
+        self.assertContains(page, cancel_url)
+        fetched = self.client.get(reverse("operations:schedule_availability"), {"date": self.day.isoformat()}).json()
+        self.assertIn(edit_url, fetched["overview"])
+        self.assertIn(cancel_url, fetched["overview"])
+        self.assertIn("Turno PM", fetched["overview"])
+        self.assertContains(self.client.get(reverse("operations:schedule_list")), edit_url)
+        edit = self.client.get(edit_url)
+        self.assertContains(edit, "Seleccionar todos los disponibles")
+        self.assertNotIn(str(morning.pk), [entry["id"] for entry in edit.context["edit_bookings"]])
+
+    def test_cancel_releases_the_turn_and_keeps_history(self):
+        self.assertEqual(self.post_plan(self.row(), self.row(1, shift="NIGHT"), send=True).status_code, 302)
+        morning = RouteSchedule.objects.get(shift="DAY")
+        url = reverse("operations:schedule_cancel", args=[morning.pk])
+        page = self.client.get(url)
+        self.assertContains(page, "Confirmar cancelación")
+        data = {"version": page.context["form"]["version"].value(), "reason": "Se reorganizó la recolección"}
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        morning.refresh_from_db()
+        self.assertEqual(morning.status, RouteSchedule.Status.CANCELLED)
+        self.assertEqual(morning.history.count(), 2)
+        self.assertEqual(morning.history.first().reason, data["reason"])
+        self.assertEqual(RouteSchedule.objects.get(shift="NIGHT").status, RouteSchedule.Status.PLANNED)
+        self.assertIsNotNone(Notification.objects.get().superseded_at)
+        self.assertEqual(self.post_plan(self.row()).status_code, 302)
+
+    def test_cancel_rejects_stale_executed_and_read_only_requests(self):
+        self.assertEqual(self.post_plan(self.row()).status_code, 302)
+        schedule = RouteSchedule.objects.get()
+        url = reverse("operations:schedule_cancel", args=[schedule.pk])
+        data = {"version": schedule.updated_at.isoformat(), "reason": "Cancelar asignación duplicada"}
+        self.client.force_login(self.lab)
+        self.assertEqual(self.client.post(url, data).status_code, 403)
+        self.client.force_login(self.supervisor)
+        schedule.notes = "Cambio posterior"
+        schedule.save(update_fields=["notes", "updated_at"])
+        self.assertContains(self.client.post(url, data), "La asignación cambió")
+        RouteTrip.objects.create(schedule=schedule, route=schedule.route, driver=schedule.driver, vehicle=schedule.vehicle)
+        data["version"] = schedule.updated_at.isoformat()
+        self.assertContains(self.client.post(url, data), "ya tiene un recorrido asociado")
+        schedule.refresh_from_db()
+        self.assertEqual(schedule.status, RouteSchedule.Status.PLANNED)
 
     def test_django_admin_uses_same_reservation_policy(self):
         self.assertEqual(self.post_plan(self.row(0)).status_code, 302)

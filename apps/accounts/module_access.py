@@ -65,7 +65,7 @@ def register(namespace, module, view_names="", edit_names=""):
 register("dashboard", "dashboard", "index")
 register("dashboard", "reports", "reports report_export")
 register("operations", "planning", "schedule_list schedule_detail schedule_pdf schedule_excel",
-         "schedule_create schedule_update schedule_email schedule_availability")
+         "schedule_create schedule_update schedule_cancel schedule_email schedule_availability")
 register("operations", "trips", "trip_list", "trip_start trip_close")
 register("operations", "reopen", "", "trip_reopen")
 register("operations", "receipts", "receipt_list receipt_detail receipt_voucher", "receipt_create receipt_update receipt_void")

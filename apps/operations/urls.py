@@ -35,6 +35,7 @@ urlpatterns = [
     path("programaciones/enviar/", schedule_views.RouteScheduleEmailView.as_view(), name="schedule_email"),
     path("programaciones/<uuid:pk>/", schedule_views.RouteScheduleDetailView.as_view(), name="schedule_detail"),
     path("programaciones/<uuid:pk>/editar/", schedule_views.RouteScheduleUpdateView.as_view(), name="schedule_update"),
+    path("programaciones/<uuid:pk>/cancelar/", schedule_views.RouteScheduleCancelView.as_view(), name="schedule_cancel"),
     path("programaciones/<uuid:pk>/pdf/", schedule_views.RouteSchedulePdfView.as_view(), name="schedule_pdf"),
     path("conductores/acceso/", views.DriverModuleUnlockView.as_view(), name="driver_unlock"),
     path("conductores/cerrar-acceso/", views.DriverModuleLockView.as_view(), name="driver_lock"),

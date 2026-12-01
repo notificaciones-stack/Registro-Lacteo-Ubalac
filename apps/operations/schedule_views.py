@@ -4,9 +4,12 @@ from django.db import transaction
 from django.db.models import Count, Q
 from django.http import HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import redirect
+from django.template.loader import render_to_string
 from django.urls import reverse
+from django.utils import timezone
 from django.views import View
 from django.views.generic import DetailView, FormView, ListView, UpdateView
+from django.views.generic.detail import SingleObjectMixin
 
 from apps.accounts.mixins import RoleRequiredMixin
 from apps.accounts.models import User
@@ -15,8 +18,8 @@ from apps.auditlog.models import AuditEvent
 from apps.auditlog.services import record_event
 
 from .forms import RouteScheduleForm
-from .models import RouteSchedule, Vehicle
-from .schedule_forms import ScheduleBatchForm, ScheduleDayForm, ScheduleListFilters
+from .models import RouteSchedule
+from .schedule_forms import ScheduleBatchForm, ScheduleCancelForm, ScheduleDayForm, ScheduleListFilters
 from .services.notifications import schedule_email_recipients
 from .services.planning import (
     booking_conflicts, bookings, lock_schedule_days, planning_catalog,
@@ -40,6 +43,16 @@ def date_for_request(request, *, default=False):
         return tomorrow()
     form = ScheduleDayForm(request.GET)
     return form.cleaned_data["date"] if form.is_valid() else None
+
+
+def schedule_overview(day):
+    schedules = (RouteSchedule.objects.filter(scheduled_date=day).exclude(status=RouteSchedule.Status.CANCELLED)
+                 .select_related("driver", "route", "vehicle", "execution").prefetch_related("routes")
+                 .annotate(producer_count=Count("producers")).order_by("shift", "route__name", "vehicle__plate", "pk"))
+    groups = {shift: [] for shift in RouteSchedule.Shift.values}
+    for schedule in schedules:
+        groups[schedule.shift].append(schedule)
+    return [(label, groups[shift]) for shift, label in RouteSchedule.Shift.choices]
 
 
 def notify_result(request, item):
@@ -93,10 +106,9 @@ class RouteScheduleListView(RoleRequiredMixin, ListView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         day = self.filters.cleaned_data.get("date") if self.filters.is_valid() else None
-        from apps.accounts.module_access import EDIT, access_for
         can_send = access_for(self.request.user).allows("planning", EDIT)
         context.update(
-            filters=self.filters, query=self.query, selected_day=day, tomorrow=tomorrow(),
+            filters=self.filters, query=self.query, selected_day=day, today=timezone.localdate(), tomorrow=tomorrow(),
             day_email=latest_schedule_email(day) if day and can_send else None,
             recipients_configured=bool(schedule_email_recipients()) if can_send else False,
         )
@@ -123,7 +135,7 @@ class RouteScheduleCreateView(RoleRequiredMixin, FormView):
         context.update(
             catalog=planning_catalog(can_complete_route=access.allows("vehicles", EDIT)),
             can_view_vehicles=access.allows("vehicles", VIEW), occupied=bookings(day) if day else [],
-            occupied_date=day.isoformat() if day else "",
+            occupied_date=day.isoformat() if day else "", schedule_overview=schedule_overview(day) if day else [],
             recipients_configured=bool(schedule_email_recipients()),
         )
         return context
@@ -152,7 +164,10 @@ class RouteScheduleAvailabilityView(RoleRequiredMixin, View):
         day = date_for_request(request)
         if not day:
             return JsonResponse({"error": "Seleccione una fecha válida."}, status=400)
-        response = JsonResponse({"bookings": bookings(day)})
+        response = JsonResponse({
+            "bookings": bookings(day),
+            "overview": render_to_string("operations/includes/schedule_overview.html", {"schedule_overview": schedule_overview(day)}),
+        })
         response["Cache-Control"] = "no-store, private"
         return response
 
@@ -163,15 +178,24 @@ class RouteScheduleUpdateView(RoleRequiredMixin, UpdateView):
     form_class = RouteScheduleForm
     template_name = "operations/schedule_form.html"
 
+    def get_form_kwargs(self):
+        self.original_day = self.object.scheduled_date
+        return super().get_form_kwargs()
+
     def get_context_data(self, **kwargs):
-        from .services.dispatch import driver_default_assignments
         context = super().get_context_data(**kwargs)
-        from .services.planning import planning_catalog
+        value = context["form"]["scheduled_date"].value()
+        day_form = ScheduleDayForm({"date": value})
+        day = day_form.cleaned_data["date"] if day_form.is_valid() else None
         context["edit_producers"] = planning_catalog()["producers"]
+        context["edit_bookings"] = bookings(day, exclude_pk=self.object.pk) if day else []
+        context["edit_booking_date"] = day.isoformat() if day else ""
         return context
 
     def form_valid(self, form):
         with transaction.atomic():
+            day = form.cleaned_data["scheduled_date"]
+            lock_schedule_days(self.original_day, day)
             previous = RouteSchedule.objects.select_for_update().get(pk=self.object.pk)
             if previous.updated_at != form.instance.updated_at:
                 form.add_error(None, "Otra persona modificó esta asignación. Abra de nuevo el registro antes de guardar.")
@@ -186,8 +210,6 @@ class RouteScheduleUpdateView(RoleRequiredMixin, UpdateView):
             if not changes:
                 messages.info(self.request, "No se detectaron cambios en la programación.")
                 return redirect(self.get_success_url())
-            day = form.cleaned_data["scheduled_date"]
-            lock_schedule_days(previous.scheduled_date, day)
             if form.cleaned_data["status"] != RouteSchedule.Status.CANCELLED:
                 errors = [
                     msg for _, msg in booking_conflicts(
@@ -210,6 +232,52 @@ class RouteScheduleUpdateView(RoleRequiredMixin, UpdateView):
 
     def get_success_url(self):
         return reverse("operations:schedule_detail", kwargs={"pk": self.object.pk})
+
+
+class RouteScheduleCancelView(RoleRequiredMixin, SingleObjectMixin, FormView):
+    allowed_roles = EDIT_ROLES
+    model = RouteSchedule
+    form_class = ScheduleCancelForm
+    template_name = "operations/schedule_cancel.html"
+    context_object_name = "schedule"
+
+    def get(self, request, *args, **kwargs):
+        self.object = self.get_object()
+        return super().get(request, *args, **kwargs)
+
+    def post(self, request, *args, **kwargs):
+        self.object = self.get_object()
+        return super().post(request, *args, **kwargs)
+
+    def get_initial(self):
+        return {"version": self.object.updated_at.isoformat()}
+
+    @transaction.atomic
+    def form_valid(self, form):
+        lock_schedule_days(self.object.scheduled_date)
+        schedule = RouteSchedule.objects.select_for_update().get(pk=self.object.pk)
+        if schedule.status == RouteSchedule.Status.CANCELLED:
+            messages.info(self.request, "Esta asignación ya está cancelada.")
+            return redirect(day_list_url(schedule.scheduled_date))
+        if schedule.updated_at != form.cleaned_data["version"] or schedule.scheduled_date != self.object.scheduled_date:
+            form.add_error(None, "La asignación cambió. Vuelva a abrir la confirmación para revisar el turno actual.")
+            return self.form_invalid(form)
+        if hasattr(schedule, "execution"):
+            form.add_error(None, "Esta asignación ya tiene un recorrido asociado.")
+            return self.form_invalid(form)
+
+        before = schedule_snapshot(schedule)
+        reason = form.cleaned_data["reason"]
+        schedule.status = RouteSchedule.Status.CANCELLED
+        schedule.updated_by = self.request.user
+        schedule.save(update_fields=["status", "updated_by", "updated_at"])
+        changes = schedule_changes(before, schedule_snapshot(schedule))
+        record_schedule_history(schedule, self.request.user, reason, changes=changes)
+        record_event(actor=self.request.user, action=AuditEvent.Action.UPDATE, instance=schedule,
+                     changes={"reason": reason, "changes": changes}, request=self.request)
+        supersede_schedule_email(schedule.scheduled_date)
+        messages.success(self.request, f"{schedule.get_shift_display()} cancelado. Sus recursos quedaron disponibles para otra asignación.")
+        return redirect(day_list_url(schedule.scheduled_date))
 
 
 class RouteScheduleDetailView(RoleRequiredMixin, DetailView):

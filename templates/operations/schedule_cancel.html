@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Cancelar programación · UBALAC{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div><h1>Cancelar programación</h1><p>{{ schedule.scheduled_date|date:"d/m/Y" }} · {{ schedule.get_shift_display }} · {{ schedule.get_collection_type_display }}</p></div>
+</div>
+<section class="panel panel-narrow">
+  <p>{{ schedule.route_labels }} · {{ schedule.driver.get_full_name|default:schedule.driver.username }} · {{ schedule.vehicle.plate }}</p>
+  {% if form.non_field_errors %}{{ form.non_field_errors }}{% endif %}
+  {% if schedule.status == 'CANCELLED' %}
+    <p>Esta asignación ya está cancelada.</p>
+  {% elif schedule.execution %}
+    <p>Esta asignación ya tiene un recorrido asociado.</p>
+  {% else %}
+    <p>Al cancelar, el conductor, la placa y los productores asignados quedan disponibles para ese turno. La cancelación queda en el historial.</p>
+    <form method="post">
+      {% csrf_token %}
+      {{ form.version }}{{ form.version.errors }}
+      <div class="field">{{ form.reason.label_tag }}{{ form.reason }}{{ form.reason.errors }}</div>
+      <div class="actions"><button class="button button-danger" type="submit">Confirmar cancelación</button></div>
+    </form>
+  {% endif %}
+  <p><a href="{% url 'operations:schedule_list' %}?date={{ schedule.scheduled_date|date:'Y-m-d' }}">Volver a las asignaciones del día</a></p>
+</section>
+{% endblock %}

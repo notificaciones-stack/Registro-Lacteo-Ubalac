@@ -3,6 +3,14 @@
 .planner-header h2, .planner-row h2, .planner-footer h2 { font-size: 1.05rem; margin: 0 0 .35rem; }
 .planner-header .field, .planner-header p:last-child { margin-bottom: 0; }
 .planner-availability { color: #265c6a; font-size: .92rem; }
+.planner-overview { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: .85rem; }
+.planner-shift { border: 1px solid #cbddd8; border-radius: 12px; padding: .8rem; }
+.planner-shift h3 { display: flex; align-items: center; gap: .5rem; margin: 0 0 .4rem; }
+.planner-saved-list { list-style: none; margin: 0; padding: 0; }
+.planner-saved-list li { padding: .6rem 0; }
+.planner-saved-list li + li { border-top: 1px solid #dce9e4; }
+.planner-saved-list p { margin: .2rem 0; }
+.planner-saved-actions { display: flex; flex-wrap: wrap; gap: .35rem .8rem; }
 .planner-row { border-top: 3px solid #2c7867; }
 .planner-row-heading, .planner-footer-heading { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: .8rem; flex-wrap: wrap; }
 .planner-fields { display: grid; grid-template-columns: minmax(0, .65fr) minmax(0, .7fr) repeat(3, minmax(0, 1fr)); gap: .7rem; }

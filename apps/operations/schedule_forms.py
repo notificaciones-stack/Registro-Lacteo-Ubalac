@@ -26,6 +26,11 @@ class ScheduleListFilters(ScheduleDayForm):
         self.fields["date"].required = False
 
 
+class ScheduleCancelForm(forms.Form):
+    reason = forms.CharField(label="Motivo de la cancelación", max_length=500, widget=forms.Textarea(attrs={"rows": 3}))
+    version = forms.DateTimeField(widget=forms.HiddenInput)
+
+
 class AssignmentForm(forms.Form):
     shift = forms.ChoiceField(label="Turno", choices=RouteSchedule.Shift.choices)
     collection_type = forms.ChoiceField(label="Producto", choices=RouteSchedule.CollectionType.choices)

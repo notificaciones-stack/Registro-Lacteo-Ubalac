@@ -1,0 +1,23 @@
+{% for title, schedules in schedule_overview %}
+  <section class="planner-shift">
+    <h3>{{ title }} <span class="badge badge-muted">{{ schedules|length }}</span></h3>
+    <ul class="planner-saved-list">
+      {% for schedule in schedules %}
+        <li>
+          <div>
+            <strong>{{ schedule.route_labels }}</strong>
+            <p>{{ schedule.driver.get_full_name|default:schedule.driver.username }} · {{ schedule.vehicle.plate }}</p>
+            <p>{{ schedule.get_collection_type_display }} · {{ schedule.producer_count }} productores · {{ schedule.get_status_display }}</p>
+          </div>
+          <div class="planner-saved-actions">
+            <a href="{% url 'operations:schedule_detail' schedule.pk %}">Ver</a>
+            {% if not schedule.execution %}
+              <a href="{% url 'operations:schedule_update' schedule.pk %}">Editar</a>
+              <a href="{% url 'operations:schedule_cancel' schedule.pk %}">Cancelar turno</a>
+            {% endif %}
+          </div>
+        </li>
+      {% empty %}<li>Sin asignaciones guardadas.</li>{% endfor %}
+    </ul>
+  </section>
+{% endfor %}

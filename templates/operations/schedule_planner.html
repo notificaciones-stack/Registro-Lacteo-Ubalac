@@ -13,7 +13,7 @@
       <p>Agregue una asignación por cada combinación de conductor, camión, rutas y productores.</p>
     </div>
   </div>
-  <div class="page-actions"><a class="button button-secondary" href="{% url 'operations:schedule_list' %}">Ver programaciones</a></div>
+  <div class="page-actions"><a class="button button-secondary" data-schedule-day-link href="{% url 'operations:schedule_list' %}{% if occupied_date %}?date={{ occupied_date }}{% endif %}">Ver programaciones</a></div>
 </div>
 
 <form method="post" id="schedule-planner" data-availability-url="{% url 'operations:schedule_availability' %}" data-booked-date="{{ occupied_date }}">
@@ -36,6 +36,12 @@
       <p class="planner-availability" data-availability role="status" aria-live="polite"></p>
       <button class="button button-secondary" type="button" data-retry hidden>Volver a consultar</button>
     </div>
+  </section>
+
+  <section id="saved-schedules" class="panel" aria-labelledby="saved-schedules-heading">
+    <h2 id="saved-schedules-heading">Asignaciones guardadas para la fecha</h2>
+    <p class="help-text">Use «Editar» para modificar un turno que ya está reservado.</p>
+    <div class="planner-overview" data-schedule-overview>{% include "operations/includes/schedule_overview.html" %}</div>
   </section>
 
   <div data-rows class="planner-rows"></div>
@@ -83,6 +89,7 @@
         <small class="help-text" data-choice-count></small>
       </div>
     </div>
+    <p class="planner-warning" data-used-resources hidden>La selección tiene recursos reservados. <a href="#saved-schedules">Revise el turno guardado</a> para editarlo.</p>
     <fieldset class="planner-producers">
       <legend>Productores</legend>
       {% include "operations/includes/schedule_producer_picker.html" %}

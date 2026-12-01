@@ -93,7 +93,7 @@ def bookings(day, *, exclude_pk=None):
         Prefetch("producers", queryset=Producer.objects.only("id").order_by())
     )
     return [
-        {"shift": row.shift, "collection_type": row.collection_type,
+        {"id": str(row.pk), "shift": row.shift, "collection_type": row.collection_type,
          "driver": str(row.driver_id), "vehicle": str(row.vehicle_id), "route": str(row.route_id),
          "producers": [str(producer.pk) for producer in row.producers.all()]}
         for row in qs
@@ -115,7 +115,7 @@ def booking_conflicts(rows, occupied):
         fields = list(dict.fromkeys(name for name, key in keys if key in reserved))
         if fields:
             labels = ", ".join(_RESOURCE_LABELS[name] for name in fields)
-            yield index, f"Ya está reservado en este turno: {labels}. Elija otra opción o cambie de turno."
+            yield index, f"Ya está reservado en este turno: {labels}. Revise las asignaciones guardadas del día para editar la que corresponde, o elija otros recursos."
         reserved.update(key for _, key in keys)
 
 

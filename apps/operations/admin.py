@@ -263,16 +263,15 @@ class RouteScheduleAdminForm(RouteScheduleForm):
         if self.errors:
             return values
         day = values["scheduled_date"]
-        self.previous_day = day
+        self.previous_day = day if self.instance._state.adding else self.instance.scheduled_date
+        # Lock dates before the assignment, as in the planner and dispatch.
+        lock_schedule_days(self.previous_day, day)
         if not self.instance._state.adding:
             current = RouteSchedule.objects.select_for_update().get(pk=self.instance.pk)
             if current.updated_at != self.instance.updated_at:
                 raise forms.ValidationError("Otra persona modificó esta asignación. Abra de nuevo el registro.")
             if hasattr(current, "execution"):
                 raise forms.ValidationError("La asignación ya está ligada al recorrido ejecutado.")
-            self.previous_day = current.scheduled_date
-        # Django Admin wraps these form saves in a transaction, as does the planner.
-        lock_schedule_days(self.previous_day, day)
         if values["status"] != RouteSchedule.Status.CANCELLED:
             errors = [
                 text for _, text in booking_conflicts(

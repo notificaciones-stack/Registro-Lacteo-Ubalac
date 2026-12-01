@@ -8,6 +8,9 @@
   const template = document.querySelector('#schedule-assignment-template');
   const date = form.querySelector('[name=date]');
   const availability = form.querySelector('[data-availability]');
+  const overview = form.querySelector('[data-schedule-overview]');
+  const retry = form.querySelector('[data-retry]');
+  const dayLink = document.querySelector('[data-schedule-day-link]');
   const active = [];
   let booked = JSON.parse(document.querySelector('#schedule-bookings').textContent);
   let bookedDate = form.dataset.bookedDate;
@@ -23,7 +26,8 @@
   const occupied = row => (bookedDate === date.value ? booked : []).filter(item => item.shift === selected(row, 'shift'));
   function render(row) {
     const product = selected(row, 'collection_type');
-    const blocked = new Set(occupied(row).filter(item => item.collection_type === product).flatMap(item => item.producers));
+    const reservations = occupied(row);
+    const blocked = new Set(reservations.filter(item => item.collection_type === product).flatMap(item => item.producers));
     const eligible = catalog.producers.filter(p => p.products.includes(product) &&
       (row.routes.has(p.route) || (!p.route && row.routes.size === 1)) &&
       !blocked.has(p.id));
@@ -32,8 +36,11 @@
     row.updateProducers(eligible, row.producers, row.routes.size > 0);
     for (const name of ['driver', 'vehicle']) {
       const select = row.el.querySelector('[data-field="' + name + '"]');
-      for (const option of select.options) option.disabled = occupied(row).some(item => item[name] === option.value);
+      for (const option of select.options) option.disabled = reservations.some(item => item[name] === option.value);
     }
+    row.el.querySelector('[data-used-resources]').hidden = !reservations.some(item => (
+      item.driver === selected(row, 'driver') || item.vehicle === selected(row, 'vehicle')
+    ));
   }
   function push(initial = {}) {
     if (active.length >= catalog.limits.assignments) return;
@@ -46,6 +53,7 @@
       const select = el.querySelector('[data-field="' + name + '"]');
       select.replaceChildren(new Option('Seleccione…', ''), ...items.map(item => new Option(item.label, item.id)));
       select.value = initial[name] || '';
+      select.addEventListener('change', () => render(row));
     }
     for (const name of ['shift', 'collection_type']) {
       const input = el.querySelector('[data-field="' + name + '"]');
@@ -72,21 +80,38 @@
   let pending = 0;
   async function fetchDate() {
     const current = ++pending;
-    if (!date.value) return;
+    const requestedDate = date.value;
+    const overviewUrl = new URL(dayLink.href);
+    overviewUrl.searchParams.set('date', requestedDate);
+    dayLink.href = overviewUrl.href;
+    retry.hidden = true;
     save.disabled = true;
+    overview.replaceChildren();
+    if (!requestedDate) {
+      availability.textContent = 'Seleccione una fecha para consultar sus asignaciones.';
+      return;
+    }
+    availability.textContent = 'Consultando asignaciones…';
     try {
-      const response = await fetch(form.dataset.availabilityUrl + '?date=' + encodeURIComponent(date.value));
+      const response = await fetch(form.dataset.availabilityUrl + '?date=' + encodeURIComponent(requestedDate));
       if (!response.ok) throw Error();
       const value = await response.json();
       if (pending !== current) return;
       booked = value.bookings || value.occupied || [];
-      bookedDate = date.value; active.forEach(render);
+      bookedDate = requestedDate;
+      overview.innerHTML = value.overview;
+      active.forEach(render);
       availability.textContent = 'Disponibilidad consultada.';
     } catch {
-      if (pending === current) availability.textContent = 'No se pudo consultar disponibilidad. El servidor validará al guardar.';
+      if (pending === current) {
+        availability.textContent = 'No se pudo consultar disponibilidad. El servidor validará al guardar.';
+        retry.hidden = false;
+        active.forEach(render);
+      }
     } finally { if (pending === current) save.disabled = false; }
   }
   date.addEventListener('change', fetchDate);
+  retry.addEventListener('click', fetchDate);
   form.addEventListener('submit', event => {
     const assignments = active.map(row => ({
       shift: selected(row, 'shift'), collection_type: selected(row, 'collection_type'),
