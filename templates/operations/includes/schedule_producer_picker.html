@@ -1,11 +1,12 @@
 <div data-producer-picker hidden>
   <div class="planner-picked" data-selected role="group" aria-label="Productores seleccionados"></div>
   <div class="planner-producer-tools">
-    <input type="search" data-producer-search placeholder="Buscar productor, finca o vereda…" aria-label="Buscar productor, finca o vereda" autocomplete="off">
+    <input type="search" data-producer-search placeholder="Buscar productor, finca, vereda o ruta…" aria-label="Buscar productor, finca, vereda o ruta" autocomplete="off">
     <button type="button" class="button button-secondary" data-add-all-producers disabled>Seleccionar todos los disponibles</button>
     <button type="button" class="button button-secondary" data-clear-producers disabled>Quitar todos</button>
   </div>
   <p class="help-text" data-producer-caption role="status"></p>
-  <p class="help-text">Los productores sin ruta en su ficha también se pueden agregar; quedarán asociados a la ruta principal de esta programación, sin modificar su ficha.</p>
-  <div class="planner-options" data-producer-options role="group" aria-label="Productores disponibles"></div>
+  <p class="help-text">Puede agregar los productores disponibles para las rutas, el producto y el turno elegidos. Los productores sin ruta en su ficha quedarán asociados a la ruta principal de esta programación.</p>
+  <div class="planner-options" data-producer-options role="group" aria-label="Productores por ruta"></div>
+  <button class="button button-secondary planner-more" type="button" data-more-producers hidden>Mostrar más productores</button>
 </div>

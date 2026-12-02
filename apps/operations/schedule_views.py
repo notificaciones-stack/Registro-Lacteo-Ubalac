@@ -13,7 +13,7 @@ from django.views.generic.detail import SingleObjectMixin
 
 from apps.accounts.mixins import RoleRequiredMixin
 from apps.accounts.models import User
-from apps.accounts.module_access import EDIT, VIEW, access_for
+from apps.accounts.module_access import EDIT, access_for
 from apps.auditlog.models import AuditEvent
 from apps.auditlog.services import record_event
 
@@ -22,7 +22,7 @@ from .models import RouteSchedule
 from .schedule_forms import ScheduleBatchForm, ScheduleCancelForm, ScheduleDayForm, ScheduleListFilters
 from .services.notifications import schedule_email_recipients
 from .services.planning import (
-    booking_conflicts, bookings, lock_schedule_days, planning_catalog,
+    booking_conflicts, bookings, lock_schedule_days, planning_catalog, planning_producers,
     save_batched_schedules, schedule_booking, tomorrow,
 )
 from .services.schedule_mail import latest_schedule_email, queue_schedule_email, supersede_schedule_email
@@ -131,10 +131,8 @@ class RouteScheduleCreateView(RoleRequiredMixin, FormView):
         form = context["form"]
         date_form = ScheduleDayForm({"date": form["date"].value()})
         day = date_form.cleaned_data["date"] if date_form.is_valid() else None
-        access = access_for(self.request.user)
         context.update(
-            catalog=planning_catalog(can_complete_route=access.allows("vehicles", EDIT)),
-            can_view_vehicles=access.allows("vehicles", VIEW), occupied=bookings(day) if day else [],
+            catalog=planning_catalog(), occupied=bookings(day) if day else [],
             occupied_date=day.isoformat() if day else "", schedule_overview=schedule_overview(day) if day else [],
             recipients_configured=bool(schedule_email_recipients()),
         )
@@ -187,7 +185,7 @@ class RouteScheduleUpdateView(RoleRequiredMixin, UpdateView):
         value = context["form"]["scheduled_date"].value()
         day_form = ScheduleDayForm({"date": value})
         day = day_form.cleaned_data["date"] if day_form.is_valid() else None
-        context["edit_producers"] = planning_catalog()["producers"]
+        context["edit_producers"] = planning_producers()
         context["edit_bookings"] = bookings(day, exclude_pk=self.object.pk) if day else []
         context["edit_booking_date"] = day.isoformat() if day else ""
         return context

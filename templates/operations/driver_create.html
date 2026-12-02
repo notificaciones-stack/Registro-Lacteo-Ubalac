@@ -3,8 +3,7 @@
 {% block title %}Nuevo conductor · UBALAC{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{% static 'css/schedule-planner.css' %}">{% endblock %}
 {% block content %}
-<div class="page-header"><div><span class="eyebrow">PARAMETRIZACIÓN MÓVIL</span><h1>Nuevo conductor</h1><p>Cree el acceso y configure el equipo. Las rutas y placas se asignan en Programaciones.</p></div></div>
-<div class="panel"><p>¿Necesita una nueva ruta, placa o productor? <a href="{% url 'operations:route_create' %}">Crear ruta</a> · <a href="{% url 'operations:vehicle_create' %}">Crear vehículo</a> · <a href="{% url 'operations:producer_create' %}">Crear productor</a>. Use Programaciones para asignarlos al turno.</p></div>
+<div class="page-header"><div><span class="eyebrow">PARAMETRIZACIÓN MÓVIL</span><h1>Nuevo conductor</h1><p>Cree el acceso y configure el equipo móvil.</p></div></div>
 <form method="post" class="panel" data-confirm-driver>{% csrf_token %}
   {% if form.non_field_errors %}<div class="form-errors">{{ form.non_field_errors }}</div>{% endif %}
   <div class="driver-form-grid">{% for field in form.visible_fields %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label><div class="{% if field.name == 'password1' or field.name == 'password2' %}password-control{% endif %}">{{ field }}{% if field.name == 'password1' or field.name == 'password2' %}<button class="button button-secondary password-toggle" type="button" data-password-toggle="{{ field.id_for_label }}" aria-controls="{{ field.id_for_label }}" aria-pressed="false">Mostrar</button>{% endif %}</div>{{ field.errors }}{% if field.help_text %}<small class="help-text">{{ field.help_text }}</small>{% endif %}</div>{% endfor %}</div>

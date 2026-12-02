@@ -1,14 +1,17 @@
+from io import BytesIO
+
 from django.contrib.auth.hashers import check_password, make_password
-from django import forms
-from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.exceptions import ValidationError
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
+from openpyxl import Workbook, load_workbook
 from rest_framework.test import APIClient
 from rest_framework.authtoken.models import Token
 
 from apps.accounts.models import User
-from apps.operations.models import DriverModuleSecurity, DriverProfile, Producer, Route, Vehicle
+from apps.operations.models import CollectionProduct, DriverModuleSecurity, DriverProfile, Producer, Route, Vehicle
 from apps.operations.services.trips import start_trip
 from apps.operations.services import create_receipt
 from .factories import make_inspection, make_producer, make_user, make_vehicle, make_schedule
@@ -51,13 +54,13 @@ class DriverConfigurationTests(TestCase):
         self.assertEqual(self.client.get(reverse("operations:driver_list")).status_code, 403)
         self.assertIn(self.client.get(add_url).status_code, {302, 403})
 
-    def test_platform_configures_assignments_and_driver_only_sees_own_api_data(self):
+    def test_platform_configures_account_and_driver_sees_own_schedule_in_api(self):
         DriverModuleSecurity.objects.create(password_hash=make_password("Clave adicional segura 2026!"))
         self.client.force_login(self.admin)
         self.unlock()
         url = reverse("operations:driver_configure", kwargs={"pk": self.driver.pk})
         form = self.client.get(url)
-        self.assertContains(form, "se asignan exclusivamente en Programaciones")
+        self.assertContains(form, "Edite los datos personales, de acceso y del equipo móvil.")
         updated = self.client.post(url, {
             "first_name": "Elena", "last_name": "Rojas", "username": "driver-config", "email": "elena@example.com",
             "document_number": "123456", "phone": "3000000000", "device_id": "equipo-prueba-001",
@@ -67,7 +70,7 @@ class DriverConfigurationTests(TestCase):
         profile = DriverProfile.objects.get(user=self.driver)
         self.assertEqual(profile.device_id, "equipo-prueba-001")
         self.assertFalse(profile.routes.exists())
-        self.assertEqual(list(profile.producers.all()), [self.producer])
+        self.assertFalse(profile.producers.exists())
         self.driver.refresh_from_db()
         self.assertEqual(self.driver.first_name, "Elena")
         api = APIClient()
@@ -142,7 +145,7 @@ class DriverConfigurationTests(TestCase):
         other_vehicle.refresh_from_db()
         self.assertEqual(other_vehicle.driver_id, other_driver.pk)
 
-    def test_create_driver_with_password_and_assignments_inside_platform(self):
+    def test_create_driver_with_password_and_without_assignments(self):
         DriverModuleSecurity.objects.create(password_hash=make_password("Clave adicional segura 2026!"))
         self.client.force_login(self.admin)
         url = reverse("operations:driver_create")
@@ -166,7 +169,7 @@ class DriverConfigurationTests(TestCase):
         self.assertTrue(user.check_password(password))
         self.assertEqual(user.role, User.Role.DRIVER)
         self.assertFalse(user.driver_profile.routes.exists())
-        self.assertEqual(list(user.driver_profile.producers.all()), [self.producer])
+        self.assertFalse(user.driver_profile.producers.exists())
         available_vehicle.refresh_from_db()
         self.assertIsNone(available_vehicle.driver_id)
         self.assertNotIn(password, str(user.password))
@@ -219,19 +222,52 @@ class DriverConfigurationTests(TestCase):
         self.client.post(reverse("operations:driver_unlock"), {"password": "Ab!789"})
         self.assertNotContains(self.client.get(detail_url), f'value="{password}"')
 
-    def test_assignments_use_checkboxes_and_edit_prompts_for_confirmation(self):
+    def test_edit_preserves_historical_assignments_and_prompts_for_confirmation(self):
         DriverModuleSecurity.objects.create(password_hash=make_password("Clave adicional segura 2026!"))
         self.client.force_login(self.admin)
         self.unlock()
         profile = DriverProfile.objects.create(user=self.driver)
         profile.routes.add(self.route)
         profile.producers.add(self.producer)
-        page = self.client.get(reverse("operations:driver_configure", kwargs={"pk": self.driver.pk}))
+        product = CollectionProduct.objects.get(code="leche")
+        profile.products.add(product)
+        url = reverse("operations:driver_configure", kwargs={"pk": self.driver.pk})
+        page = self.client.get(url)
         form = page.context["form"]
-        self.assertIsInstance(form.fields["producers"].widget, forms.CheckboxSelectMultiple)
-        self.assertNotIn("routes", form.fields)
-        self.assertNotIn("vehicles", form.fields)
+        for field in ("routes", "vehicles", "producers", "products", "plate_routes"):
+            self.assertNotIn(field, form.fields)
         self.assertContains(page, 'data-confirm-driver')
         self.assertContains(page, 'Se realizarán estas modificaciones')
         self.assertContains(page, '/static/js/driver-confirm.js')
-        self.assertContains(page, 'checked')
+        self.assertEqual(self.client.post(url, {
+            "username": self.driver.username, "producers": [self.other_producer.pk], "products": [],
+        }).status_code, 302)
+        self.assertEqual(list(profile.producers.all()), [self.producer])
+        self.assertEqual(list(profile.products.all()), [product])
+        detail = self.client.get(reverse("operations:driver_detail", args=[self.driver.pk]))
+        self.assertNotContains(detail, self.vehicle.plate)
+        self.assertNotContains(detail, self.producer.name)
+
+    def test_admin_import_template_and_legacy_workbook_only_create_account(self):
+        self.client.force_login(self.admin)
+        url = reverse("admin:operations_driverprofile_import")
+        columns = list(next(load_workbook(BytesIO(self.client.get(url, {"plantilla": 1}).content)).active.values))
+        self.assertEqual(columns, ["usuario", "nombre", "apellido", "correo", "documento", "telefono", "contrasena", "id_equipo"])
+        plate = Vehicle.objects.create(plate="IMP123", route=self.route)
+        workbook = Workbook()
+        workbook.active.append([*columns[:-1], "rutas", "placas", "productores", "productos", columns[-1]])
+        workbook.active.append([
+            "import.driver", "Ana", "Rojas", "", "", "", "Clave Importada 2026!",
+            self.route.name, plate.plate, self.producer.document_number, "leche", "import-device",
+        ])
+        output = BytesIO()
+        workbook.save(output)
+        response = self.client.post(url, {"archivo": SimpleUploadedFile("conductores.xlsx", output.getvalue())}, follow=True)
+        self.assertContains(response, "Se omitieron las columnas de asignaciones")
+        profile = DriverProfile.objects.get(user__username="import.driver")
+        self.assertEqual(profile.device_id, "import-device")
+        self.assertFalse(profile.routes.exists())
+        self.assertFalse(profile.producers.exists())
+        self.assertFalse(profile.products.exists())
+        plate.refresh_from_db()
+        self.assertIsNone(plate.driver_id)

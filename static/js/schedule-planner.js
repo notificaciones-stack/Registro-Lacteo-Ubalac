@@ -28,12 +28,14 @@
     const product = selected(row, 'collection_type');
     const reservations = occupied(row);
     const blocked = new Set(reservations.filter(item => item.collection_type === product).flatMap(item => item.producers));
-    const eligible = catalog.producers.filter(p => row.routes.size > 0 && p.products.includes(product) &&
-      (!p.route || row.routes.has(p.route)) &&
-      !blocked.has(p.id));
-    const allowed = new Set(eligible.map(p => p.id));
+    const choices = catalog.producers.map(producer => ({
+      ...producer,
+      available: row.routes.size > 0 && (!producer.route || row.routes.has(producer.route)) &&
+        producer.products.includes(product) && !blocked.has(producer.id),
+    }));
+    const allowed = new Set(choices.filter(item => item.available).map(item => item.id));
     row.producers = new Set([...row.producers].filter(id => allowed.has(id)));
-    row.updateProducers(eligible, row.producers, row.routes.size > 0);
+    row.updateProducers(choices, row.producers, row.routes.size > 0);
     for (const name of ['driver', 'vehicle']) {
       const select = row.el.querySelector('[data-field="' + name + '"]');
       for (const option of select.options) option.disabled = reservations.some(item => item[name] === option.value);

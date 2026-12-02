@@ -4,20 +4,16 @@ from datetime import timedelta
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Prefetch, Q
+from django.db.models import F, Prefetch
 from django.utils import timezone
 
 from apps.accounts.models import User
-from apps.accounts.module_access import EDIT, access_for
 from apps.auditlog.models import AuditEvent
 from apps.auditlog.services import record_event
 
 from ..models import CollectionProduct, DriverProfile, Producer, Route, RouteSchedule, RouteTrip, SchedulePlanningDay, Vehicle
 from .schedules import record_schedule_history
-from .dispatch import (
-    driver_default_assignments, incompatible_producers, linked_vehicle_problem, needs_schedule_override,
-    producer_problem, producer_products, product_for,
-)
+from .dispatch import incompatible_producers, producer_problem, producer_products, product_for
 
 
 DRIVER_ROLES = (User.Role.DRIVER, User.Role.COLLECTOR)
@@ -53,16 +49,35 @@ def missing_vehicle_routes(vehicles):
             if vehicle.pk not in active_trips and len(choices[vehicle.driver_id]) == 1}
 
 
-def planning_catalog(*, can_complete_route=False):
+def planning_producers():
+    producers = Producer.objects.select_related("assigned_route").only(
+        "id", "name", "farm_name", "village", "active", "assigned_route__name",
+    ).order_by(F("assigned_route__name").asc(nulls_first=True), "assigned_route_id", "name", "pk")
+    products_by_producer = producer_products()
+    families = dict(CollectionProduct.objects.filter(active=True).values_list("code", "family"))
+    return [
+        {
+            "id": str(producer.pk),
+            "label": " · ".join(dict.fromkeys(filter(None, (producer.name, producer.farm_name, producer.village)))),
+            "active": producer.active,
+            "route": str(producer.assigned_route_id or ""),
+            "route_label": producer.assigned_route.name if producer.assigned_route_id else "Sin ruta",
+            "products": sorted({
+                families[code] for code in products_by_producer.get(producer.pk, {"leche"})
+                if producer.active and code in families
+            }),
+        }
+        for producer in producers
+    ]
+
+
+def planning_catalog():
     routes = Route.objects.filter(active=True).only("id", "name")
     drivers = list(User.objects.filter(is_active=True, role__in=DRIVER_ROLES)
                    .only("id", "first_name", "last_name", "username", "role")
                    .order_by("first_name", "last_name", "username"))
-    driver_ids = {driver.pk for driver in drivers}
     vehicles = Vehicle.objects.filter(active=True)
     fleet = [{"id": str(v.pk), "label": str(v), "plate": v.plate} for v in vehicles]
-    products_by_producer = producer_products()
-    families = dict(CollectionProduct.objects.values_list("code", "family"))
     return {
         "drivers": [
             {
@@ -72,15 +87,7 @@ def planning_catalog(*, can_complete_route=False):
         ],
         "routes": [{"id": str(r.pk), "label": r.name} for r in routes],
         "vehicles": fleet,
-        "producers": [
-            {
-                "id": str(p.pk),
-                "label": " · ".join(dict.fromkeys(filter(None, (p.name, p.farm_name, p.village)))),
-                "driver": str(p.assigned_driver_id or ""), "route": str(p.assigned_route_id or ""),
-                "vehicle": str(p.assigned_vehicle_id or ""), "products": sorted({families.get(code, "MILK") for code in products_by_producer.get(p.pk, {"leche"})}),
-            }
-            for p in Producer.objects.filter(active=True).only("id", "name", "farm_name", "village", "assigned_driver", "assigned_route", "assigned_vehicle")
-        ],
+        "producers": planning_producers(),
         "limits": {"assignments": MAX_ASSIGNMENTS, "producers": MAX_PRODUCERS},
     }
 

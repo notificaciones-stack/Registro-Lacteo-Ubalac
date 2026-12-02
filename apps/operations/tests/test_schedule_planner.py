@@ -112,6 +112,7 @@ class PlanningWorkflowTests(TestCase):
             item for item in page.context["catalog"]["producers"] if item["id"] == str(producer.pk)
         )
         self.assertEqual(catalog_producer["route"], "")
+        self.assertEqual(catalog_producer["route_label"], "Sin ruta")
         self.assertIn("MILK", catalog_producer["products"])
         self.assertContains(page, "sin ruta en su ficha")
 
@@ -123,6 +124,25 @@ class PlanningWorkflowTests(TestCase):
         self.assertEqual(schedule.producer_routes[str(producer.pk)], routes[0])
         producer.refresh_from_db()
         self.assertIsNone(producer.assigned_route_id)
+
+    def test_create_and_edit_list_producers_by_route_independently_of_driver(self):
+        same_route = Producer.objects.create(name="Productor sin conductor", assigned_route=self.routes[0])
+        no_route = Producer.objects.create(name="Productor sin ruta", assigned_driver=self.drivers[2])
+        inactive = Producer.objects.create(name="Productor inactivo", active=False, assigned_route=self.routes[0])
+        self.assertEqual(self.post_plan(self.row(producers=[
+            str(self.producers[0].pk), str(same_route.pk), str(no_route.pk),
+        ])).status_code, 302)
+        schedule = RouteSchedule.objects.get()
+        create = self.client.get(reverse("operations:schedule_create"))
+        edit = self.client.get(reverse("operations:schedule_update", args=[schedule.pk]))
+        for catalog in (create.context["catalog"]["producers"], edit.context["edit_producers"]):
+            producers = {item["id"]: item for item in catalog}
+            self.assertEqual(producers[str(same_route.pk)]["route_label"], self.routes[0].name)
+            self.assertEqual(producers[str(self.producers[0].pk)]["route"], str(self.routes[0].pk))
+            self.assertEqual(producers[str(self.producers[1].pk)]["route"], str(self.routes[1].pk))
+            self.assertEqual(producers[str(no_route.pk)]["route_label"], "Sin ruta")
+            self.assertFalse(producers[str(inactive.pk)]["active"])
+            self.assertEqual(producers[str(inactive.pk)]["products"], [])
 
     def test_schedule_editor_can_add_unrouted_producer_to_multiroute_plan(self):
         self.assertEqual(self.post_plan(self.row()).status_code, 302)

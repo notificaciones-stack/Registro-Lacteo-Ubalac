@@ -2,7 +2,6 @@
   const form = document.getElementById('schedule-edit');
   if (!form) return;
   const values = JSON.parse(document.getElementById('edit-producers').textContent);
-  const producers = new Map(values.map(row => [row.id, row]));
   const routeChecks = [...form.querySelectorAll('[name="routes"]')];
   const product = form.querySelector('[name="collection_type"]');
   const shift = form.querySelector('[name="shift"]');
@@ -23,16 +22,13 @@
       .flatMap(item => item.producers));
     const choices = [];
     const selected = new Set();
-    for (const [id, check] of producerChecks) {
-      const data = producers.get(id);
-      const eligible = routes.size && data?.products.includes(product.value)
+    for (const data of values) {
+      const check = producerChecks.get(data.id);
+      const eligible = Boolean(check) && routes.size > 0 && data.products.includes(product.value)
         && (!data.route || routes.has(data.route));
-      if (!eligible && !(initial && check.checked)) {
-        check.checked = false;
-        continue;
-      }
-      if (check.checked) selected.add(id);
-      choices.push({id, label: data?.label || check.closest('label').textContent.trim(), available: Boolean(eligible) && !blocked.has(id)});
+      if (check && !eligible && !initial) check.checked = false;
+      if (check?.checked) selected.add(data.id);
+      choices.push({...data, available: eligible && !blocked.has(data.id)});
     }
     updateProducers(choices, selected, routes.size > 0);
   }

@@ -326,16 +326,12 @@ class DriverConfigurationForm(StyledModelForm):
     email = forms.EmailField(label="Correo", required=False)
     class Meta:
         model = DriverProfile
-        fields = ["first_name", "last_name", "username", "email", "document_number", "phone", "device_id", "producers", "products"]
-        labels = {"document_number": "Documento", "phone": "Teléfono", "device_id": "ID del equipo móvil", "routes": "Rutas base del conductor", "producers": "Productores asignados (vacío = disponibles por ruta y conductor)"}
-        widgets = {"products": forms.CheckboxSelectMultiple(attrs={"class": "assignment-checkboxes"}), "routes": forms.CheckboxSelectMultiple(attrs={"class": "assignment-checkboxes"}), "producers": forms.CheckboxSelectMultiple(attrs={"class": "assignment-checkboxes"})}
+        fields = ["first_name", "last_name", "username", "email", "document_number", "phone", "device_id"]
+        labels = {"document_number": "Documento", "phone": "Teléfono", "device_id": "ID del equipo móvil"}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         user = self.instance.user
-        self.fields["products"].label = "Productos que recoge (vacío = todos los activos)"
-        self.fields["products"].queryset = CollectionProduct.objects.filter(active=True)
-        self.fields["producers"].queryset = Producer.objects.filter(active=True)
         self.initial.update(first_name=user.first_name, last_name=user.last_name, username=user.username, email=user.email)
 
     def clean_username(self):

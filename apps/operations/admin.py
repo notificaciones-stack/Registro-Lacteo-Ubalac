@@ -317,6 +317,7 @@ class DriverBulkAdmin(admin.ModelAdmin):
     change_list_template = "admin/operations/driver_change_list.html"
     list_display = ("user", "document_number", "phone", "device_id")
     search_fields = ("user__username", "user__first_name", "user__last_name", "document_number")
+    fields = ("user", "document_number", "phone", "device_id")
 
     def has_module_permission(self, request):
         return request.user.is_authenticated and (request.user.is_superuser or request.user.role == User.Role.ADMIN)
@@ -329,7 +330,9 @@ class DriverBulkAdmin(admin.ModelAdmin):
         if not self.has_module_permission(request):
             from django.core.exceptions import PermissionDenied
             raise PermissionDenied
-        columns = ["usuario", "nombre", "apellido", "correo", "documento", "telefono", "contrasena", "rutas", "placas", "productores", "productos", "id_equipo"]
+        columns = ["usuario", "nombre", "apellido", "correo", "documento", "telefono", "contrasena", "id_equipo"]
+        assignment_columns = ["rutas", "placas", "productores", "productos"]
+        legacy_columns = [*columns[:-1], *assignment_columns, columns[-1]]
         if request.GET.get("plantilla") == "1":
             wb = Workbook(); ws = wb.active; ws.title = "Conductores"; ws.append(columns)
             output = BytesIO(); wb.save(output)
@@ -347,17 +350,21 @@ class DriverBulkAdmin(admin.ModelAdmin):
                     ws = wb.active
                     rows = ws.iter_rows(values_only=True)
                     header = [str(v or "").strip().lower() for v in next(rows)]
-                    if header != columns:
+                    if header not in (columns, legacy_columns):
                         errors.append("Los encabezados no coinciden con la plantilla. Descargue la plantilla oficial.")
                     else:
                         entries = []
-                        usernames = set(); devices = set(); plates_used = set()
+                        usernames = set()
+                        devices = set()
+                        has_legacy_assignments = False
                         for number, values in enumerate(rows, 2):
                             if not any(v is not None and str(v).strip() for v in values):
                                 continue
                             if number > 1001:
                                 errors.append("Máximo 1000 conductores por archivo."); break
-                            d = dict(zip(columns, [str(v).strip() if v is not None else "" for v in values]))
+                            d = dict(zip(header, [str(v).strip() if v is not None else "" for v in values]))
+                            if any(d.get(key) for key in assignment_columns):
+                                has_legacy_assignments = True
                             username = d["usuario"]
                             if not username or not d["nombre"] or not d["contrasena"]:
                                 errors.append(f"Fila {number}: usuario, nombre y contraseña son obligatorios.")
@@ -370,31 +377,16 @@ class DriverBulkAdmin(admin.ModelAdmin):
                                 if d["id_equipo"] in devices or DriverProfile.objects.filter(device_id=d["id_equipo"]).exists():
                                     errors.append(f"Fila {number}: ID de equipo repetido.")
                                 devices.add(d["id_equipo"])
-                            assignments = {}
-                            for key, model, lookup in [("rutas", Route, "name"), ("placas", Vehicle, "plate"), ("productores", Producer, "document_number"), ("productos", CollectionProduct, "code")]:
-                                found = []
-                                for item in [v.strip() for v in d[key].split(";") if v.strip()]:
-                                    obj = model.objects.filter(**{f"{lookup}__iexact": item}, active=True).first()
-                                    if not obj:
-                                        errors.append(f"Fila {number}: {key} inexistente o inactivo: {item}.")
-                                    else:
-                                        found.append(obj)
-                                        if key == "placas":
-                                            if obj.driver_id or obj.pk in plates_used:
-                                                errors.append(f"Fila {number}: placa ya asignada: {item}.")
-                                            plates_used.add(obj.pk)
-                                assignments[key] = found
-                            entries.append((d, assignments))
+                            entries.append(d)
                         if not errors:
                             with transaction.atomic():
-                                for d, a in entries:
+                                for d in entries:
                                     user = User(username=d["usuario"], first_name=d["nombre"], last_name=d["apellido"], email=d["correo"], role=User.Role.DRIVER)
                                     user.set_password(d["contrasena"]); user.save()
-                                    profile = DriverProfile.objects.create(user=user, document_number=d["documento"], phone=d["telefono"], device_id=d["id_equipo"] or None, encrypted_login_password=encrypt_driver_password(d["contrasena"]))
-                                    profile.routes.set(a["rutas"]); profile.producers.set(a["productores"]); profile.products.set(a["productos"])
-                                    for vehicle in a["placas"]:
-                                        vehicle.driver = user; vehicle.save()
+                                    DriverProfile.objects.create(user=user, document_number=d["documento"], phone=d["telefono"], device_id=d["id_equipo"] or None, encrypted_login_password=encrypt_driver_password(d["contrasena"]))
                             messages.success(request, f"Se importaron {len(entries)} conductores.")
+                            if has_legacy_assignments:
+                                messages.warning(request, "Se omitieron las columnas de asignaciones de la plantilla anterior. Gestione esas asignaciones en Programaciones.")
                             return redirect("admin:operations_driverprofile_changelist")
                 except Exception as exc:
                     errors.append(f"No se pudo procesar el archivo: {type(exc).__name__}.")

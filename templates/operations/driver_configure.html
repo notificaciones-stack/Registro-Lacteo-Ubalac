@@ -3,8 +3,7 @@
 {% block title %}Configurar conductor · UBALAC{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{% static 'css/schedule-planner.css' %}">{% endblock %}
 {% block content %}
-<div class="page-header"><div><span class="eyebrow">CONFIGURACIÓN OPERATIVA</span><h1>Configurar a {{ driver.get_full_name|default:driver.username }}</h1><p>Las rutas y placas se asignan exclusivamente en Programaciones.</p></div></div>
-<div class="panel"><p>¿Necesita un registro nuevo? <a href="{% url 'operations:route_create' %}">Crear ruta</a> · <a href="{% url 'operations:producer_create' %}">Crear productor</a> · <a href="{% url 'operations:vehicle_create' %}">Crear vehículo</a>. Use Programaciones para asignarlo al turno.</p></div>
+<div class="page-header"><div><span class="eyebrow">CONFIGURACIÓN MÓVIL</span><h1>Configurar a {{ driver.get_full_name|default:driver.username }}</h1><p>Edite los datos personales, de acceso y del equipo móvil.</p></div></div>
 <form method="post" class="panel" data-confirm-driver>{% csrf_token %}
   {% if form.non_field_errors %}<div class="form-errors">{{ form.non_field_errors }}</div>{% endif %}
   <div class="driver-form-grid">{% for field in form.visible_fields %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}{% if field.help_text %}<small class="help-text">{{ field.help_text }}</small>{% endif %}</div>{% endfor %}</div>

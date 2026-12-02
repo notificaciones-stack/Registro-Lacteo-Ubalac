@@ -2,27 +2,15 @@ document.querySelectorAll('form[data-confirm-driver]').forEach((form) => {
   const dialog = document.querySelector('[data-driver-dialog]');
   if (!dialog) return;
   const fields = [...form.querySelectorAll('input, select, textarea')].filter((field) => field.name && field.name !== 'csrfmiddlewaretoken');
-  const initial = new Map(fields.map((field) => [field, field.type === 'checkbox' ? field.checked : field.value]));
-  const labels = { routes: 'Rutas asignadas', vehicles: 'Placas asignadas', producers: 'Productores asignados' };
+  const initial = new Map(fields.map((field) => [field, field.value]));
   const title = (field) => form.querySelector(`label[for="${field.id}"]`)?.textContent.trim() || field.name;
 
   form.addEventListener('submit', (event) => {
     if (form.dataset.confirmed === 'true') return;
     event.preventDefault();
     const changes = [];
-    for (const [name, label] of Object.entries(labels)) {
-      const changed = fields.filter((field) => field.name === name && field.type === 'checkbox' && initial.get(field) !== field.checked);
-      if (changed.length) {
-        const detail = changed.map((field) => `${field.checked ? 'Asignar' : 'Quitar'} ${field.closest('label')?.textContent.trim() || field.value}`).join('; ');
-        changes.push(`${label}: ${detail}`);
-      }
-    }
     for (const field of fields) {
-      if (field.name === 'plate_routes') {
-        if (field.dataset.routeChanges) changes.push(`Rutas por placa: ${field.dataset.routeChanges}`);
-        continue;
-      }
-      if (field.type === 'checkbox' || field.name === 'password2' || Object.hasOwn(labels, field.name) || initial.get(field) === field.value) continue;
+      if (field.name === 'password2' || initial.get(field) === field.value) continue;
       if (field.type === 'password') changes.push('Contraseña del conductor: se establecerá una nueva clave');
       else changes.push(`${title(field)}: «${initial.get(field) || 'vacío'}» → «${field.value || 'vacío'}»`);
     }
