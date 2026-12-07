@@ -28,6 +28,8 @@ Si el administrador configuró un ID de equipo para el conductor, incluya `X-Dev
 - `GET /api/v1/routes/`
 - `GET /api/v1/route-trips/` (recorridos propios para conductor y recolector; todos para administración)
 
+Los objetos de productor conservan `assigned_route` como ruta principal y exponen `assigned_routes` con todas las rutas asignadas.
+
 Para conductores y recolectores, los catálogos operativos se filtran por el plan del día y el recorrido en curso. Las fechas futuras se consultan en Programaciones; no habilitan el inicio hoy. Sin un plan operativo, los catálogos del día quedan vacíos.
 
 El selector de recolecciones devuelve todos los productores activos para un recorrido del usuario autenticado. Devuelve antes los que tienen `assigned_to_trip: true`, y marca los demás con `requires_review: true`. La respuesta paginada usa `count`, `next`, `previous` y `results`. Conserve el orden del servidor y siga `next` para consultar más resultados. `search` permite buscar por nombre, finca, municipio o vereda. Para los recorridos antiguos sin programación, la prioridad se basa en las asignaciones del conductor.

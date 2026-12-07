@@ -47,6 +47,7 @@ class Producer(UUIDTimeStampedModel):
     deductions = models.ManyToManyField("FiscalParameter", blank=True, related_name="producers")
     assigned_driver = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="primary_producers")
     assigned_route = models.ForeignKey("Route", null=True, blank=True, on_delete=models.SET_NULL, related_name="assigned_producers")
+    additional_routes = models.ManyToManyField("Route", blank=True, related_name="additional_producers")
     assigned_vehicle = models.ForeignKey("Vehicle", null=True, blank=True, on_delete=models.SET_NULL, related_name="assigned_producers")
 
     class Meta:

@@ -257,7 +257,7 @@ class ProducerListView(LoginRequiredMixin, SearchableListMixin, ListView):
     search_fields = ("name", "farm_name", "document_number", "municipality")
 
     def get_queryset(self):
-        qs = super().get_queryset().prefetch_related("product_prices__product")
+        qs = super().get_queryset().prefetch_related("product_prices__product", "additional_routes")
         if self.request.GET.get("product"):
             qs = qs.filter(products__code=self.request.GET["product"])
         return qs

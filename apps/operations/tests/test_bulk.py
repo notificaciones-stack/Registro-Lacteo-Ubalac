@@ -7,7 +7,7 @@ from openpyxl import Workbook, load_workbook
 
 from apps.accounts.models import User
 from apps.operations.models import MilkReceipt, Producer, Route, Vehicle
-from apps.operations.services.bulk import HEADERS
+from apps.operations.services.bulk import HEADERS, export_workbook, import_workbook
 from .factories import make_user
 
 
@@ -72,6 +72,31 @@ class BulkTests(TestCase):
         self.post("producers", [[*row[:2], "VillaTech nueva", *row[3:]]])
         self.assertEqual(Producer.objects.count(), 1)
         self.assertEqual(Producer.objects.get().name, "VillaTech nueva")
+
+    def test_producer_import_preserves_multiple_routes_and_exports_them(self):
+        self.client.force_login(self.admin)
+        morning = Route.objects.create(name="CAPELLANIA AM")
+        afternoon = Route.objects.create(name="CAPELLANIA PM")
+        row = [
+            "Cédula", "1002003", "Productora de prueba", "", "", "", "", "",
+            "Activo", "Cuantías menores", "leche", "", "", "",
+            "CAPELLANIA AM | CAPELLANIA PM", "",
+        ]
+        self.post("producers", [row])
+        producer = Producer.objects.get(document_number="1002003")
+        self.assertEqual(producer.assigned_route, morning)
+        self.assertEqual(list(producer.additional_routes.all()), [afternoon])
+
+        exported = export_workbook("producers")
+        sheet = load_workbook(io.BytesIO(exported.content), read_only=True)["Productores"]
+        route_column = HEADERS["producers"].index("Ruta asignada") + 1
+        self.assertEqual(sheet.cell(2, route_column).value, "CAPELLANIA AM|CAPELLANIA PM")
+
+        created, updated, errors = import_workbook(io.BytesIO(exported.content), "producers", self.admin)
+        self.assertEqual((created, updated, errors), (0, 1, []))
+        producer.refresh_from_db()
+        self.assertEqual(producer.assigned_route, morning)
+        self.assertEqual(list(producer.additional_routes.all()), [afternoon])
 
     def test_receipt_requires_real_time_and_existing_catalogs(self):
         self.client.force_login(self.admin)

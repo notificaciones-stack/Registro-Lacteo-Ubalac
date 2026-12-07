@@ -15,7 +15,7 @@
     onChange: (id, checked) => { producerChecks.get(id).checked = checked; },
   });
 
-  function filter(initial = false) {
+  function filter(preserveSelection = false, addedRoute) {
     const routes = new Set(routeChecks.filter(check => check.checked).map(check => check.value));
     const reservations = bookedDate === date.value ? booked : [];
     const blocked = new Set(reservations.filter(item => item.shift === shift.value && item.collection_type === product.value)
@@ -25,15 +25,17 @@
     for (const data of values) {
       const check = producerChecks.get(data.id);
       const eligible = Boolean(check) && routes.size > 0 && data.products.includes(product.value)
-        && (!data.route || routes.has(data.route));
-      if (check && !eligible && !initial) check.checked = false;
+        && (!(data.routes || (data.route ? [data.route] : [])).length
+          || (data.routes || [data.route]).some(route => routes.has(route)));
+      if (check && !eligible && !preserveSelection) check.checked = false;
       if (check?.checked) selected.add(data.id);
       choices.push({...data, available: eligible && !blocked.has(data.id)});
     }
-    updateProducers(choices, selected, routes.size > 0);
+    updateProducers(choices, selected, routes.size > 0, addedRoute);
   }
   form.addEventListener('change', event => {
-    if (['routes', 'collection_type'].includes(event.target.name)) filter();
+    if (event.target.name === 'routes') filter(false, event.target.checked ? event.target.value : undefined);
+    if (event.target === product) filter();
     if (event.target === shift) filter(true);
   });
   let requestId = 0;

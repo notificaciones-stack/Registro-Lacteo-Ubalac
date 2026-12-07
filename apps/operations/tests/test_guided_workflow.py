@@ -54,6 +54,15 @@ class GuidedWorkflowTests(TestCase):
         self.assertFalse(invalid.is_valid())
         self.assertIn('assigned_vehicle', invalid.errors)
 
+    def test_producer_form_saves_additional_routes(self):
+        second_route = Route.objects.create(name="SUR")
+        self.profile.routes.add(second_route)
+        form = self.form(assigned_route=str(self.route.pk), additional_routes=[str(second_route.pk)])
+        self.assertTrue(form.is_valid(), form.errors)
+        producer = form.save()
+        self.assertEqual(list(producer.additional_routes.all()), [second_route])
+        self.assertIn(producer, assigned_producers(self.driver))
+
     def test_explicit_assignment_not_visible_to_other_driver(self):
         other = make_user(username='other', role=User.Role.DRIVER)
         form = self.form(assigned_driver=str(self.driver.pk))

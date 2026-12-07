@@ -24,18 +24,19 @@
   };
   const selected = (row, name) => row.el.querySelector('[data-field="' + name + '"]').value;
   const occupied = row => (bookedDate === date.value ? booked : []).filter(item => item.shift === selected(row, 'shift'));
-  function render(row) {
+  function render(row, addedRoute) {
     const product = selected(row, 'collection_type');
     const reservations = occupied(row);
     const blocked = new Set(reservations.filter(item => item.collection_type === product).flatMap(item => item.producers));
     const choices = catalog.producers.map(producer => ({
       ...producer,
-      available: row.routes.size > 0 && (!producer.route || row.routes.has(producer.route)) &&
+      available: row.routes.size > 0 && (!(producer.routes || (producer.route ? [producer.route] : [])).length
+        || (producer.routes || [producer.route]).some(route => row.routes.has(route))) &&
         producer.products.includes(product) && !blocked.has(producer.id),
     }));
     const allowed = new Set(choices.filter(item => item.available).map(item => item.id));
     row.producers = new Set([...row.producers].filter(id => allowed.has(id)));
-    row.updateProducers(choices, row.producers, row.routes.size > 0);
+    row.updateProducers(choices, row.producers, row.routes.size > 0, addedRoute);
     for (const name of ['driver', 'vehicle']) {
       const select = row.el.querySelector('[data-field="' + name + '"]');
       for (const option of select.options) option.disabled = reservations.some(item => item[name] === option.value);
@@ -64,7 +65,7 @@
     }
     el.querySelector('[data-routes]').replaceChildren(...catalog.routes.map(r => mkCheck(r.label, r.id, row.routes.has(r.id), checked => {
       if (checked) row.routes.add(r.id); else row.routes.delete(r.id);
-      render(row);
+      render(row, checked ? r.id : undefined);
     })));
     el.querySelector('[data-notes]').value = initial.notes || '';
     el.querySelector('[data-remove]').addEventListener('click', () => {
@@ -102,13 +103,13 @@
       booked = value.bookings || value.occupied || [];
       bookedDate = requestedDate;
       overview.innerHTML = value.overview;
-      active.forEach(render);
+      active.forEach(row => render(row));
       availability.textContent = 'Disponibilidad consultada.';
     } catch {
       if (pending === current) {
         availability.textContent = 'No se pudo consultar disponibilidad. El servidor validará al guardar.';
         retry.hidden = false;
-        active.forEach(render);
+        active.forEach(row => render(row));
       }
     } finally { if (pending === current) save.disabled = false; }
   }

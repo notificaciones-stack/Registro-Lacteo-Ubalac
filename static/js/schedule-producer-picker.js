@@ -15,7 +15,16 @@
     let hasRoutes = false;
     let visibleCount = pageSize;
 
-    const availableChoices = () => choices.filter(item => item.available && !selected.has(item.id));
+    const availableRoutedChoices = () => choices.filter(
+      item => (item.routes || (item.route ? [item.route] : [])).length && item.available && !selected.has(item.id),
+    );
+
+    function selectProducers(items) {
+      for (const {id} of items.slice(0, Math.max(0, limit - selected.size))) {
+        selected.add(id);
+        onChange?.(id, true);
+      }
+    }
 
     function choiceButton({id, label, active}, add, disabled = false) {
       const button = document.createElement('button');
@@ -58,7 +67,7 @@
 
     function render() {
       const query = normalize(search.value);
-      const available = availableChoices();
+      const available = availableRoutedChoices();
       const matches = choices.filter(item => !selected.has(item.id) && item.search.includes(query));
       const reachedLimit = selected.size >= limit;
       picked.replaceChildren(...choices.filter(item => selected.has(item.id)).map(item => choiceButton(item, false)));
@@ -69,7 +78,7 @@
       const capacity = limit - selected.size;
       addAll.textContent = capacity > 0 && available.length > capacity
         ? `Agregar ${capacity} hasta el límite`
-        : 'Seleccionar todos los disponibles';
+        : 'Agregar todos los de las rutas';
 
       const messages = [`${selected.size} seleccionados`];
       if (!hasRoutes) messages.push('Seleccione al menos una ruta para agregar productores');
@@ -88,10 +97,7 @@
       if (event.key === 'Enter') event.preventDefault();
     });
     addAll.addEventListener('click', () => {
-      for (const {id} of availableChoices().slice(0, limit - selected.size)) {
-        selected.add(id);
-        onChange?.(id, true);
-      }
+      selectProducers(availableRoutedChoices());
       render();
       search.focus();
     });
@@ -110,10 +116,13 @@
     });
     root.hidden = false;
 
-    return (items, selection, routesSelected) => {
+    return (items, selection, routesSelected, addedRoute) => {
       choices = items.map(item => ({...item, search: normalize(`${item.label} ${item.route_label}`)}));
       selected = selection;
       hasRoutes = routesSelected;
+      if (addedRoute) selectProducers(availableRoutedChoices().filter(
+        item => (item.routes || [item.route]).includes(addedRoute),
+      ));
       render();
     };
   };

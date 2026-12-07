@@ -125,6 +125,20 @@ class PlanningWorkflowTests(TestCase):
         producer.refresh_from_db()
         self.assertIsNone(producer.assigned_route_id)
 
+    def test_producer_assigned_to_multiple_routes_can_be_scheduled_on_either(self):
+        producer = self.producers[0]
+        producer.additional_routes.add(self.routes[1])
+        page = self.client.get(reverse("operations:schedule_create"))
+        catalog_producer = next(
+            item for item in page.context["catalog"]["producers"] if item["id"] == str(producer.pk)
+        )
+        self.assertEqual(catalog_producer["routes"], [str(self.routes[0].pk), str(self.routes[1].pk)])
+
+        row = self.row(0, route=str(self.routes[1].pk), routes=[str(self.routes[1].pk)])
+        self.assertEqual(self.post_plan(row).status_code, 302)
+        schedule = RouteSchedule.objects.get()
+        self.assertEqual(schedule.producer_routes[str(producer.pk)], str(self.routes[1].pk))
+
     def test_create_and_edit_list_producers_by_route_independently_of_driver(self):
         same_route = Producer.objects.create(name="Productor sin conductor", assigned_route=self.routes[0])
         no_route = Producer.objects.create(name="Productor sin ruta", assigned_driver=self.drivers[2])
@@ -365,7 +379,7 @@ class PlanningWorkflowTests(TestCase):
         cancel_url = reverse("operations:schedule_cancel", args=[morning.pk])
         page = self.client.get(reverse("operations:schedule_create"), {"date": self.day.isoformat()})
         self.assertContains(page, "Asignaciones guardadas para la fecha")
-        self.assertContains(page, "Seleccionar todos los disponibles")
+        self.assertContains(page, "Agregar todos los de las rutas")
         self.assertContains(page, edit_url)
         self.assertContains(page, cancel_url)
         fetched = self.client.get(reverse("operations:schedule_availability"), {"date": self.day.isoformat()}).json()
@@ -374,7 +388,7 @@ class PlanningWorkflowTests(TestCase):
         self.assertIn("Turno PM", fetched["overview"])
         self.assertContains(self.client.get(reverse("operations:schedule_list")), edit_url)
         edit = self.client.get(edit_url)
-        self.assertContains(edit, "Seleccionar todos los disponibles")
+        self.assertContains(edit, "Agregar todos los de las rutas")
         self.assertNotIn(str(morning.pk), [entry["id"] for entry in edit.context["edit_bookings"]])
 
     def test_cancel_releases_the_turn_and_keeps_history(self):

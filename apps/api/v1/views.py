@@ -192,7 +192,7 @@ class CollectionProducerPagination(PageNumberPagination):
 class ProducerViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = ProducerSerializer
     permission_classes = [RoleWritePermission]
-    queryset = Producer.objects.filter(active=True)
+    queryset = Producer.objects.filter(active=True).prefetch_related("additional_routes")
     search_fields = ["name", "document_number", "farm_name"]
     ordering_fields = ["name", "document_number"]
 
@@ -222,7 +222,7 @@ class ProducerViewSet(viewsets.ReadOnlyModelViewSet):
         }
         producers = Producer.objects.all() if request.query_params.get("include_inactive") == "1" else self.queryset
         catalog = (producers.annotate(assigned_to_trip=assigned)
-                   .prefetch_related("product_prices__product").order_by("-assigned_to_trip", "name", "pk"))
+                   .prefetch_related("product_prices__product", "additional_routes").order_by("-assigned_to_trip", "name", "pk"))
         catalog = self.filter_queryset(catalog)
         page = self.paginate_queryset(catalog)
         if page is not None:
@@ -290,7 +290,7 @@ class DriverConfigurationView(APIView):
         for key, level in (("planning", VIEW), ("reopen", EDIT)):
             if not access.explicit(key):
                 accesses[key] = level
-        producers = (Producer.objects.filter(pk__in=producer_ids).prefetch_related("product_prices__product")
+        producers = (Producer.objects.filter(pk__in=producer_ids).prefetch_related("product_prices__product", "additional_routes")
                      if access.allows("receipts") else Producer.objects.none())
         context = {"implicit_milk": next((item for item in products if item.code == "leche"), None)}
         codes_to_id = {p.code: p.pk for p in CollectionProduct.objects.filter(active=True, code__in=PRODUCT_CODES.values())}

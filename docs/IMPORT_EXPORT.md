@@ -17,7 +17,7 @@ Un superusuario tiene permisos de importación. Los enlaces ocultos no sustituye
 ## Orden recomendado y columnas
 
 1. **Rutas:** hoja `Rutas` con `Ruta`, `Descripción` y `Estado` opcional; o columna `Ruta` de `Vehículos`. Se consolidan nombres repetidos.
-2. **Productores:** hoja `Productores`; documento, nombre, finca, teléfono, municipio, vereda, observaciones y `Estado` opcional. Clave: tipo y número de documento.
+2. **Productores:** hoja `Productores`; documento, nombre, finca, teléfono, municipio, vereda, observaciones y `Estado` opcional. `Ruta asignada` acepta una ruta o varias separadas por `|` (por ejemplo, `CAPELLANIA AM | CAPELLANIA PM`); todas deben existir y estar activas. La primera queda como ruta principal y las demás como rutas adicionales. Clave: tipo y número de documento.
 3. **Vehículos:** hoja `Vehículos`; placa, ruta opcional, conductor, documento, teléfono, capacidad y observaciones. Puede agregar `Usuario conductor`, `Nombre del vehículo` y `Estado`. Clave: placa. Si la ruta indicada no existe, se crea. El usuario conductor debe existir con rol Conductor o Recolector.
 4. **Recolecciones:** hoja `Recolecciones`; ruta, ID, productor, placa, fecha, hora, litros, estado, soporte, medio de pago, número de soporte y observaciones. Requiere productor por documento o nombre único, vehículo existente, fecha `AAAA-MM-DD`, hora `HH:MM`, litros positivos, estado confirmado e ID único. Se crea como recibido de origen `IMPORT` con consecutivo propio y auditoría. Una anulación debe realizarse en la plataforma.
 

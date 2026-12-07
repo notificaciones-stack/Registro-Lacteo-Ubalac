@@ -11,7 +11,7 @@ from django.utils.functional import cached_property
 
 from apps.accounts.models import User
 from .models import CollectionProduct, FiscalParameter, ProducerProduct, DriverProfile, MilkReceipt, Producer, Route, RouteTrip, RouteSchedule, Vehicle, VehicleInspection, WeighbridgeRecord
-from .assignments import assigned_routes, assigned_vehicles
+from .assignments import assigned_routes, assigned_vehicles, producer_route_ids
 
 
 class StyledModelForm(forms.ModelForm):
@@ -32,12 +32,23 @@ class ProducerForm(StyledModelForm):
 
     products = forms.ModelMultipleChoiceField(label="Productos que entrega", queryset=CollectionProduct.objects.filter(active=True), widget=forms.CheckboxSelectMultiple)
     deductions = forms.ModelMultipleChoiceField(label="Retenciones e impuestos", queryset=FiscalParameter.objects.all(), required=False, widget=forms.CheckboxSelectMultiple)
+    additional_routes = forms.ModelMultipleChoiceField(
+        label="Rutas adicionales",
+        queryset=Route.objects.filter(active=True),
+        required=False,
+        widget=forms.CheckboxSelectMultiple,
+        help_text="La ruta principal se selecciona arriba; agregue aquí las demás rutas del proveedor.",
+    )
 
     def __init__(self, *args, user=None, **kwargs):
         super().__init__(*args, **kwargs)
         from .assignment_defaults import assignment_catalog
         self.fields["assigned_driver"].queryset = User.objects.filter(is_active=True, role__in=[User.Role.DRIVER, User.Role.COLLECTOR])
         self.fields["assigned_route"].queryset = Route.objects.filter(active=True)
+        if self.instance.pk and not self.instance._state.adding:
+            self.fields["additional_routes"].queryset = Route.objects.filter(
+                models.Q(active=True) | models.Q(pk__in=self.instance.additional_routes.values("pk"))
+            )
         self.fields["assigned_vehicle"].queryset = Vehicle.objects.filter(active=True)
         self.fields["assigned_driver"].widget.attrs["data-assignments"] = json.dumps(assignment_catalog())
         self.fields["assigned_driver"].help_text = "Se completan las opciones únicas. Si hay varias rutas o placas, elija la correspondiente."
@@ -63,6 +74,8 @@ class ProducerForm(StyledModelForm):
             total = sum(p.rate for p in values.get("deductions", []) if p.kind == "WITHHOLDING" and p.active)
             if total > 100:
                 self.add_error("deductions", "Los descuentos no pueden superar el 100 %.")
+        if values.get("assigned_route") in values.get("additional_routes", []):
+            self.add_error("additional_routes", "La ruta principal no debe repetirse entre las rutas adicionales.")
         return values
 
     def _save_m2m(self):
@@ -73,15 +86,19 @@ class ProducerForm(StyledModelForm):
             ProducerProduct.objects.update_or_create(producer=self.instance, product=product, defaults={"unit_price": self.cleaned_data[f"price_{product.pk}"]})
         if self.can_set_fiscal:
             self.instance.deductions.set(self.cleaned_data.get("deductions", []))
+        additional_routes = self.cleaned_data.get("additional_routes", [])
+        self.instance.additional_routes.set(
+            route for route in additional_routes if route != self.cleaned_data.get("assigned_route")
+        )
         from .services.pricing import snapshot_terms
         snapshot_terms(self.instance)
 
     class Meta:
         model = Producer
-        fields = ["fiscal_category", "document_type", "document_number", "name", "farm_name", "phone", "municipality", "village", "notes", "assigned_driver", "assigned_route", "assigned_vehicle", "products", "deductions"]
+        fields = ["fiscal_category", "document_type", "document_number", "name", "farm_name", "phone", "municipality", "village", "notes", "assigned_driver", "assigned_route", "additional_routes", "assigned_vehicle", "products", "deductions"]
         labels = {
             "assigned_driver": "Conductor asignado",
-            "assigned_route": "Ruta asignada",
+            "assigned_route": "Ruta principal",
             "assigned_vehicle": "Placa asignada",
             "fiscal_category": "Clasificación del proveedor",
             "document_type": "Tipo de documento",
@@ -205,7 +222,7 @@ class RouteScheduleForm(StyledModelForm):
         selectable = models.Q(active=True)
         if existing:
             selectable |= models.Q(pk__in=self.instance.producers.values("pk"))
-        self.fields["producers"].queryset = Producer.objects.filter(selectable).order_by("name")
+        self.fields["producers"].queryset = Producer.objects.filter(selectable).order_by("name").prefetch_related("additional_routes")
         self.fields["routes"].queryset = Route.objects.filter(active=True)
         self.fields["route"].required = False
         self.fields["route"].widget = forms.HiddenInput()
@@ -229,10 +246,24 @@ class RouteScheduleForm(StyledModelForm):
             else:
                 values["route"] = routes[0]
                 route_ids = {route.pk for route in routes}
-                if any(p.assigned_route_id and p.assigned_route_id not in route_ids for p in values.get("producers", [])):
+                if any(
+                    producer_route_ids(p) and not set(producer_route_ids(p)).intersection(route_ids)
+                    for p in values.get("producers", [])
+                ):
                     self.add_error("producers", "Seleccione productores que pertenezcan a las rutas.")
             if values.get("route"):
-                self.instance.producer_routes = {str(p.pk): str(p.assigned_route_id or values["route"].pk) for p in values.get("producers", [])}
+                self.instance.producer_routes = {
+                    str(p.pk): str(
+                        next(
+                            (
+                                route_id for route_id in producer_route_ids(p)
+                                if route_id in {route.pk for route in routes}
+                            ),
+                            values["route"].pk,
+                        )
+                    )
+                    for p in values.get("producers", [])
+                }
             if values.get("collection_type") and "producers" in values:
                 from .services.dispatch import incompatible_producers, producer_problem
                 incompatible = incompatible_producers(values["producers"], values["collection_type"])

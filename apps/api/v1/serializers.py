@@ -63,6 +63,7 @@ class CollectionProducerSerializer(serializers.ModelSerializer):
     assigned_to_trip = serializers.BooleanField(read_only=True)
     requires_review = serializers.SerializerMethodField()
     product_ids = serializers.SerializerMethodField()
+    assigned_routes = serializers.SerializerMethodField()
 
     def get_requires_review(self, obj):
         return not obj.assigned_to_trip
@@ -76,13 +77,18 @@ class CollectionProducerSerializer(serializers.ModelSerializer):
         implicit_milk_id = self.context.get("implicit_milk_id")
         return [str(implicit_milk_id)] if implicit_milk_id else []
 
+    def get_assigned_routes(self, obj):
+        from apps.operations.assignments import producer_route_ids
+        return [str(route_id) for route_id in producer_route_ids(obj)]
+
     class Meta:
         model = Producer
-        fields = ["id", "name", "farm_name", "municipality", "village", "active", "assigned_route", "assigned_to_trip", "requires_review", "product_ids"]
+        fields = ["id", "name", "farm_name", "municipality", "village", "active", "assigned_route", "assigned_routes", "assigned_to_trip", "requires_review", "product_ids"]
 
 
 class ProducerSerializer(serializers.ModelSerializer):
     product_prices = serializers.SerializerMethodField()
+    assigned_routes = serializers.SerializerMethodField()
 
     def get_product_prices(self, obj):
         prices = list(obj.product_prices.all()) if "implicit_milk" in self.context else list(obj.product_prices.select_related("product").all())
@@ -91,9 +97,13 @@ class ProducerSerializer(serializers.ModelSerializer):
             return [{"product": str(implicit.pk), "product_name": implicit.name, "unit_price": None}]
         return [{"product": str(p.product_id), "product_name": p.product.name, "unit_price": str(p.unit_price) if p.unit_price is not None else None} for p in prices if p.product.active]
 
+    def get_assigned_routes(self, obj):
+        from apps.operations.assignments import producer_route_ids
+        return [str(route_id) for route_id in producer_route_ids(obj)]
+
     class Meta:
         model = Producer
-        fields = ["id", "fiscal_category", "document_type", "document_number", "name", "farm_name", "phone", "municipality", "village", "notes", "active", "product_prices", "assigned_driver", "assigned_route", "assigned_vehicle"]
+        fields = ["id", "fiscal_category", "document_type", "document_number", "name", "farm_name", "phone", "municipality", "village", "notes", "active", "product_prices", "assigned_driver", "assigned_route", "assigned_routes", "assigned_vehicle"]
 
 
 class ProductSerializer(serializers.ModelSerializer):

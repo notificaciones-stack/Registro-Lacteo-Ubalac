@@ -118,7 +118,7 @@ def parse_row(kind, data):
         if cell(get(8)) and norm(get(8)) not in {"activo", "activa", "inactivo", "inactiva", "si", "no", "true", "false"}:
             raise CellError(HEADERS[kind][8], "Estado inválido.")
         row = with_active({"fiscal_category": category, "document_type": dtype or "", "document_number": "".join((cell(get(1)) if category == "SMALL" else required(get(1), "el documento")).split()).upper(), "name": required(get(2), "el nombre"), "farm_name": cell(get(3)), "phone": cell(get(4)), "municipality": cell(get(5)), "village": cell(get(6)), "notes": cell(get(7))}, get(8))
-        for index, field, model, lookup in [(13, "assigned_driver", User, "username"), (14, "assigned_route", Route, "name"), (15, "assigned_vehicle", Vehicle, "plate")]:
+        for index, field, model, lookup in [(13, "assigned_driver", User, "username"), (15, "assigned_vehicle", Vehicle, "plate")]:
             if norm(HEADERS[kind][index]) in data:
                 value = cell(get(index))
                 obj = model.objects.filter(**{lookup + "__iexact": value}).first() if value else None
@@ -127,6 +127,24 @@ def parse_row(kind, data):
                 if field == "assigned_driver" and obj and obj.role not in {"DRIVER", "COLLECTOR"}:
                     raise CellError(HEADERS[kind][index], "El usuario debe ser conductor o recolector.")
                 row[field] = obj
+        route_index = 14
+        if norm(HEADERS[kind][route_index]) in data:
+            route_names = list(dict.fromkeys(
+                name for name in (part.strip() for part in cell(get(route_index)).split("|")) if name
+            ))
+            routes = []
+            seen_routes = set()
+            for name in route_names:
+                key = name.casefold()
+                if key in seen_routes:
+                    continue
+                seen_routes.add(key)
+                route = Route.objects.filter(name__iexact=name).first()
+                if route is None or not route.active:
+                    raise CellError(HEADERS[kind][route_index], f"Asignación inexistente o inactiva: {name}.")
+                routes.append(route)
+            row["assigned_route"] = routes[0] if routes else None
+            row["_additional_routes"] = routes[1:]
         row["_provider_id"] = cell(get(12))
         row["_products"] = cell(get(10))
         row["_fiscal"] = cell(get(11)) if norm(HEADERS[kind][11]) in data else None
@@ -286,7 +304,7 @@ def import_workbook(upload, kind, user, request=None):
                 errors.append(xlsx_error(number, error, columns))
                 continue
             except (ValidationError, IntegrityError) as error:
-                mapping = {"document_type": 0, "document_number": 1, "name": 2, "farm_name": 3, "phone": 4, "municipality": 5, "village": 6, "notes": 7, "assigned_driver": 13, "assigned_route": 14, "assigned_vehicle": 15}
+                mapping = {"document_type": 0, "document_number": 1, "name": 2, "farm_name": 3, "phone": 4, "municipality": 5, "village": 6, "notes": 7, "assigned_driver": 13, "assigned_route": 14, "additional_routes": 14, "assigned_vehicle": 15}
                 fields = getattr(error, "message_dict", {"document_number": ["Conflicto con el documento del maestro."]})
                 for field, detail in fields.items():
                     errors.extend(xlsx_error(number, CellError(HEADERS[kind][mapping.get(field, 1)], message), columns) for message in detail)
@@ -362,7 +380,7 @@ def export_workbook(kind):
         records = ([o.name, o.description, "Activo" if o.active else "Inactivo"] for o in Route.objects.all())
     elif kind == "producers":
         products = list(CollectionProduct.objects.all())
-        records = ([o.get_document_type_display(), o.document_number, o.name, o.farm_name, o.phone, o.municipality, o.village, o.notes, "Activo" if o.active else "Inactivo", o.get_fiscal_category_display(), "|".join(o.products.values_list("code", flat=True)), "|".join(o.deductions.values_list("name", flat=True)), str(o.pk), o.assigned_driver.username if o.assigned_driver else "", o.assigned_route.name if o.assigned_route else "", o.assigned_vehicle.plate if o.assigned_vehicle else "", *[(o.product_prices.filter(product=p).first().unit_price if o.product_prices.filter(product=p).exists() else None) for p in products]] for o in Producer.objects.select_related("assigned_driver", "assigned_route", "assigned_vehicle"))
+        records = ([o.get_document_type_display(), o.document_number, o.name, o.farm_name, o.phone, o.municipality, o.village, o.notes, "Activo" if o.active else "Inactivo", o.get_fiscal_category_display(), "|".join(o.products.values_list("code", flat=True)), "|".join(o.deductions.values_list("name", flat=True)), str(o.pk), o.assigned_driver.username if o.assigned_driver else "", "|".join(([o.assigned_route.name] if o.assigned_route else []) + [route.name for route in o.additional_routes.all() if route.pk != o.assigned_route_id]), o.assigned_vehicle.plate if o.assigned_vehicle else "", *[(o.product_prices.filter(product=p).first().unit_price if o.product_prices.filter(product=p).exists() else None) for p in products]] for o in Producer.objects.select_related("assigned_driver", "assigned_route", "assigned_vehicle").prefetch_related("additional_routes"))
     elif kind == "vehicles":
         records = ([o.plate, o.route.name if o.route else "", o.driver_name, o.driver_document, o.driver_phone, o.capacity_liters or "", o.notes, o.driver.username if o.driver else "", o.name, "Activo" if o.active else "Inactivo"] for o in Vehicle.objects.select_related("route", "driver"))
     else:
@@ -378,6 +396,7 @@ def import_producer_row(row, user):
     import uuid
     from .pricing import snapshot_terms
     provider_id, codes, fiscal, prices = (row.pop(k) for k in ("_provider_id", "_products", "_fiscal", "_prices"))
+    additional_routes = row.pop("_additional_routes", None)
     if provider_id:
         try:
             pk = uuid.UUID(provider_id)
@@ -399,6 +418,8 @@ def import_producer_row(row, user):
         setattr(obj, k, value)
     obj.full_clean()
     obj.save()
+    if additional_routes is not None:
+        obj.additional_routes.set(additional_routes)
     if fiscal is not None:
         if not (user.is_superuser or user.role == "ADMIN"):
             names = {n.strip() for n in fiscal.split("|") if n.strip()}
