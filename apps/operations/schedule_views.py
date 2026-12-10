@@ -182,12 +182,7 @@ class RouteScheduleUpdateView(RoleRequiredMixin, UpdateView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        value = context["form"]["scheduled_date"].value()
-        day_form = ScheduleDayForm({"date": value})
-        day = day_form.cleaned_data["date"] if day_form.is_valid() else None
         context["edit_producers"] = planning_producers()
-        context["edit_bookings"] = bookings(day, exclude_pk=self.object.pk) if day else []
-        context["edit_booking_date"] = day.isoformat() if day else ""
         return context
 
     def form_valid(self, form):

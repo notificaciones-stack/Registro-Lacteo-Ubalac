@@ -9,7 +9,7 @@
 {% block content %}
 <div class="page-header"><div><span class="eyebrow">PROGRAMACIÓN OPERATIVA</span><h1>Modificar programación</h1><p>Los cambios conservan una versión histórica con usuario, fecha y motivo.</p></div></div>
 <section class="panel panel-narrow">
-  <form id="schedule-edit" method="post" novalidate data-booked-date="{{ edit_booking_date }}" data-schedule-id="{{ object.pk }}" data-availability-url="{% url 'operations:schedule_availability' %}">
+  <form id="schedule-edit" method="post" novalidate>
     {% csrf_token %}{{ form.non_field_errors }}
     {% for field in form %}
       {% if field.name == "producers" %}
@@ -23,7 +23,6 @@
       <div class="field"{% if field.name == "override_reason" %} data-edit-reason-field{% endif %}><label for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %} *{% endif %}</label>{{ field }}{% if field.help_text %}<div class="help-text">{{ field.help_text }}</div>{% endif %}{{ field.errors }}</div>
       {% endif %}
     {% endfor %}
-    <p class="help-text" data-edit-availability role="status"></p>
     <div class="actions">
       <a class="button button-secondary" href="{% url 'operations:schedule_list' %}?date={{ object.scheduled_date|date:'Y-m-d' }}">Volver al día</a>
       <button class="button button-primary" type="submit">Guardar programación</button>
@@ -32,5 +31,4 @@
   </form>
 </section>
 {{ edit_producers|json_script:"edit-producers" }}
-{{ edit_bookings|json_script:"edit-bookings" }}
 {% endblock %}

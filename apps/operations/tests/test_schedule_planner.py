@@ -410,7 +410,6 @@ class PlanningWorkflowTests(TestCase):
         self.assertContains(self.client.get(reverse("operations:schedule_list")), edit_url)
         edit = self.client.get(edit_url)
         self.assertContains(edit, "Agregar todos los de las rutas")
-        self.assertNotIn(str(morning.pk), [entry["id"] for entry in edit.context["edit_bookings"]])
 
     def test_cancel_releases_the_turn_and_keeps_history(self):
         self.assertEqual(self.post_plan(self.row(), self.row(1, shift="NIGHT"), send=True).status_code, 302)
