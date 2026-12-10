@@ -322,7 +322,7 @@ class RouteScheduleHistory(models.Model):
 
 
 class DriverModuleSecurity(models.Model):
-    """One administrator-provisioned password for the management module."""
+    """One administrator-provisioned PIN for the management module."""
 
     id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
     password_hash = models.CharField(max_length=128, editable=False)

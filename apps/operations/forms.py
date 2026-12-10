@@ -414,7 +414,16 @@ class DriverPasswordResetForm(forms.Form):
 
 
 class DriverModuleUnlockForm(forms.Form):
-    password = forms.CharField(label="Clave del módulo de conductores", widget=forms.PasswordInput(attrs={"class": "form-control", "autocomplete": "current-password"}))
+    password = forms.RegexField(
+        regex=r"\A[0-9]{4}\Z",
+        label="PIN del módulo de conductores",
+        strip=False,
+        error_messages={"invalid": "Ingrese exactamente 4 dígitos."},
+        widget=forms.PasswordInput(attrs={
+            "class": "form-control", "inputmode": "numeric", "pattern": "[0-9]{4}",
+            "maxlength": "4", "autocomplete": "off",
+        }),
+    )
 
 
 def validate_driver_password(password, user):

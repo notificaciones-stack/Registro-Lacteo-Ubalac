@@ -1,6 +1,7 @@
 from io import BytesIO
 
 from django.contrib.auth.hashers import check_password, make_password
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
@@ -32,30 +33,50 @@ class DriverConfigurationTests(TestCase):
         self.other_producer = Producer.objects.create(document_type="CC", document_number="10000001", name="Otro productor")
 
     def unlock(self):
-        return self.client.post(reverse("operations:driver_unlock"), {"password": "Clave adicional segura 2026!"})
+        return self.client.post(reverse("operations:driver_unlock"), {"password": "4826"})
 
     def test_admin_sets_module_password_and_only_admin_can_unlock(self):
         self.client.force_login(self.admin)
         add_url = reverse("admin:operations_drivermodulesecurity_add")
         self.assertEqual(self.client.get(add_url).status_code, 200)
-        saved = self.client.post(add_url, {"new_password": "Clave adicional segura 2026!", "confirm_password": "Clave adicional segura 2026!", "_save": "Guardar"})
+        saved = self.client.post(add_url, {"new_password": "4826", "confirm_password": "4826", "_save": "Guardar"})
         self.assertEqual(saved.status_code, 302)
         security = DriverModuleSecurity.objects.get()
-        self.assertNotEqual(security.password_hash, "Clave adicional segura 2026!")
-        self.assertTrue(check_password("Clave adicional segura 2026!", security.password_hash))
+        self.assertNotEqual(security.password_hash, "4826")
+        self.assertTrue(check_password("4826", security.password_hash))
         locked = self.client.get(reverse("operations:driver_list"))
         self.assertRedirects(locked, reverse("operations:driver_unlock") + "?next=%2Fconductores%2F")
         self.assertEqual(self.unlock().status_code, 302)
         self.assertContains(self.client.get(reverse("operations:driver_list")), "driver-config")
-        security.password_hash = make_password("Una nueva clave segura 2026!")
+        security.password_hash = make_password("5931")
         security.save()
         self.assertEqual(self.client.get(reverse("operations:driver_list")).status_code, 302)
         self.client.force_login(self.supervisor)
         self.assertEqual(self.client.get(reverse("operations:driver_list")).status_code, 403)
         self.assertIn(self.client.get(add_url).status_code, {302, 403})
 
+    def test_module_pin_is_numeric_and_locks_after_five_failures(self):
+        self.client.force_login(self.admin)
+        security_url = reverse("admin:operations_drivermodulesecurity_add")
+        invalid = self.client.post(security_url, {
+            "new_password": "12a4", "confirm_password": "12a4", "_save": "Guardar",
+        })
+        self.assertEqual(invalid.status_code, 200)
+        self.assertFalse(DriverModuleSecurity.objects.exists())
+
+        self.client.post(security_url, {
+            "new_password": "4826", "confirm_password": "4826", "_save": "Guardar",
+        })
+        cache_key = f"driver-module-attempts:{self.admin.pk}"
+        self.addCleanup(cache.delete, cache_key)
+        for _ in range(5):
+            self.client.post(reverse("operations:driver_unlock"), {"password": "0000"})
+        blocked = self.client.post(reverse("operations:driver_unlock"), {"password": "4826"})
+        self.assertEqual(blocked.status_code, 200)
+        self.assertContains(blocked, "Demasiados intentos")
+
     def test_platform_configures_account_and_driver_sees_own_schedule_in_api(self):
-        DriverModuleSecurity.objects.create(password_hash=make_password("Clave adicional segura 2026!"))
+        DriverModuleSecurity.objects.create(password_hash=make_password("4826"))
         self.client.force_login(self.admin)
         self.unlock()
         url = reverse("operations:driver_configure", kwargs={"pk": self.driver.pk})
@@ -109,7 +130,7 @@ class DriverConfigurationTests(TestCase):
         self.assertEqual(item["assigned_routes"], [str(self.route.pk), str(self.other_route.pk)])
 
     def test_driver_profile_never_changes_vehicle_or_historical_routes(self):
-        DriverModuleSecurity.objects.create(password_hash=make_password("Clave adicional segura 2026!"))
+        DriverModuleSecurity.objects.create(password_hash=make_password("4826"))
         self.client.force_login(self.admin)
         self.unlock()
         pending = Vehicle.objects.create(plate="PEN123")
@@ -140,7 +161,7 @@ class DriverConfigurationTests(TestCase):
         self.assertEqual(api.get(reverse("api-v1:driver-configuration")).status_code, 200)
 
     def test_module_blocks_direct_edits_and_prevents_plate_takeover(self):
-        DriverModuleSecurity.objects.create(password_hash=make_password("Clave adicional segura 2026!"))
+        DriverModuleSecurity.objects.create(password_hash=make_password("4826"))
         self.client.force_login(self.admin)
         url = reverse("operations:driver_configure", kwargs={"pk": self.driver.pk})
         self.assertEqual(self.client.post(url, {}).status_code, 302)
@@ -157,7 +178,7 @@ class DriverConfigurationTests(TestCase):
         self.assertEqual(other_vehicle.driver_id, other_driver.pk)
 
     def test_create_driver_with_password_and_without_assignments(self):
-        DriverModuleSecurity.objects.create(password_hash=make_password("Clave adicional segura 2026!"))
+        DriverModuleSecurity.objects.create(password_hash=make_password("4826"))
         self.client.force_login(self.admin)
         url = reverse("operations:driver_create")
         self.assertEqual(self.client.get(url).status_code, 302)
@@ -188,7 +209,7 @@ class DriverConfigurationTests(TestCase):
         self.assertContains(self.client.get(reverse("operations:driver_list")), "lucia.driver")
 
     def test_password_reset_in_module_revokes_old_token(self):
-        DriverModuleSecurity.objects.create(password_hash=make_password("Clave adicional segura 2026!"))
+        DriverModuleSecurity.objects.create(password_hash=make_password("4826"))
         token = Token.objects.create(user=self.driver)
         self.client.force_login(self.admin)
         self.unlock()
@@ -206,13 +227,15 @@ class DriverConfigurationTests(TestCase):
         self.client.force_login(self.driver)
         self.assertEqual(self.client.get(url).status_code, 403)
 
-    def test_six_character_passwords_and_protected_reveal_in_detail(self):
+    def test_four_digit_module_pin_and_protected_reveal_in_detail(self):
         self.client.force_login(self.admin)
         security_url = reverse("admin:operations_drivermodulesecurity_add")
-        response = self.client.post(security_url, {"new_password": "Ab!789", "confirm_password": "Ab!789", "_save": "Guardar"})
+        invalid = self.client.post(security_url, {"new_password": "Ab!789", "confirm_password": "Ab!789", "_save": "Guardar"})
+        self.assertEqual(invalid.status_code, 200)
+        response = self.client.post(security_url, {"new_password": "6319", "confirm_password": "6319", "_save": "Guardar"})
         self.assertEqual(response.status_code, 302)
-        self.assertTrue(check_password("Ab!789", DriverModuleSecurity.objects.get().password_hash))
-        self.assertEqual(self.client.post(reverse("operations:driver_unlock"), {"password": "Ab!789"}).status_code, 302)
+        self.assertTrue(check_password("6319", DriverModuleSecurity.objects.get().password_hash))
+        self.assertEqual(self.client.post(reverse("operations:driver_unlock"), {"password": "6319"}).status_code, 302)
         detail_url = reverse("operations:driver_detail", kwargs={"pk": self.driver.pk})
         self.assertContains(self.client.get(detail_url), "No disponible")
         password = "Zx!789"
@@ -230,11 +253,11 @@ class DriverConfigurationTests(TestCase):
         self.driver.set_password("Otra-clave!2026")
         self.driver.save(update_fields=["password"])
         self.client.force_login(self.admin)
-        self.client.post(reverse("operations:driver_unlock"), {"password": "Ab!789"})
+        self.client.post(reverse("operations:driver_unlock"), {"password": "6319"})
         self.assertNotContains(self.client.get(detail_url), f'value="{password}"')
 
     def test_edit_preserves_historical_assignments_and_prompts_for_confirmation(self):
-        DriverModuleSecurity.objects.create(password_hash=make_password("Clave adicional segura 2026!"))
+        DriverModuleSecurity.objects.create(password_hash=make_password("4826"))
         self.client.force_login(self.admin)
         self.unlock()
         profile = DriverProfile.objects.create(user=self.driver)

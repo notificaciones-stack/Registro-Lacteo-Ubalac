@@ -39,8 +39,20 @@ class ProducerRequestAdmin(admin.ModelAdmin):
 
 
 class DriverModuleSecurityForm(forms.ModelForm):
-    new_password = forms.CharField(label="Nueva clave del módulo", min_length=4, widget=forms.PasswordInput, help_text="Mínimo 4 caracteres. Se almacena como hash y no puede consultarse.")
-    confirm_password = forms.CharField(label="Confirmar clave", widget=forms.PasswordInput)
+    pin_attrs = {
+        "inputmode": "numeric", "pattern": "[0-9]{4}", "maxlength": "4", "autocomplete": "new-password",
+    }
+    new_password = forms.RegexField(
+        regex=r"\A[0-9]{4}\Z", label="Nuevo PIN del módulo", strip=False,
+        error_messages={"invalid": "Ingrese exactamente 4 dígitos."},
+        widget=forms.PasswordInput(attrs=pin_attrs),
+        help_text="Use exactamente 4 dígitos. Se almacena como hash y no puede consultarse.",
+    )
+    confirm_password = forms.RegexField(
+        regex=r"\A[0-9]{4}\Z", label="Confirmar PIN", strip=False,
+        error_messages={"invalid": "Ingrese exactamente 4 dígitos."},
+        widget=forms.PasswordInput(attrs=pin_attrs),
+    )
 
     class Meta:
         model = DriverModuleSecurity

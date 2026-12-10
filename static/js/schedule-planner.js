@@ -11,6 +11,11 @@
   const overview = form.querySelector('[data-schedule-overview]');
   const retry = form.querySelector('[data-retry]');
   const dayLink = document.querySelector('[data-schedule-day-link]');
+  const driversToggle = document.querySelector('[data-drivers-toggle]');
+  const driversPanel = document.querySelector('#planner-drivers');
+  const driversCount = driversToggle.querySelector('[data-drivers-count]');
+  const driversList = driversPanel.querySelector('[data-drivers-list]');
+  const driversStatus = driversPanel.querySelector('[data-drivers-status]');
   const active = [];
   let booked = JSON.parse(document.querySelector('#schedule-bookings').textContent);
   let bookedDate = form.dataset.bookedDate;
@@ -24,6 +29,45 @@
   };
   const selected = (row, name) => row.el.querySelector('[data-field="' + name + '"]').value;
   const occupied = row => (bookedDate === date.value ? booked : []).filter(item => item.shift === selected(row, 'shift'));
+
+  let driversUpdateQueued = false;
+  function updateAssignedDrivers() {
+    if (driversUpdateQueued) return;
+    driversUpdateQueued = true;
+    queueMicrotask(() => {
+      driversUpdateQueued = false;
+      const saved = bookedDate === date.value
+        ? booked.map(item => ({...item, producerCount: item.producers.length}))
+        : [];
+      const drafts = active.map(row => {
+        const driver = row.el.querySelector('[data-field="driver"]');
+        return {
+          driver: driver.value, driver_label: driver.selectedOptions[0]?.textContent,
+          shift: selected(row, 'shift'), producerCount: row.producers.size, draft: true,
+        };
+      });
+      const assignments = [...saved, ...drafts].filter(item => (
+        item.driver && item.producerCount > 0
+      ));
+      const count = String(new Set(assignments.map(item => item.driver)).size);
+      if (driversCount.textContent !== count) driversCount.textContent = count;
+      driversList.replaceChildren(...assignments.map(item => {
+        const entry = document.createElement('li');
+        const name = document.createElement('strong');
+        const details = document.createElement('p');
+        const producers = item.producerCount;
+        name.textContent = item.driver_label;
+        details.textContent = `Turno ${item.shift === 'DAY' ? 'AM' : 'PM'} · ${producers} ${producers === 1 ? 'productor' : 'productores'} · ${item.draft ? 'Sin guardar' : 'Guardada'}`;
+        entry.append(name, details);
+        return entry;
+      }));
+      driversStatus.textContent = bookedDate !== date.value
+        ? availability.textContent
+        : assignments.length ? '' : 'Todavía no hay conductores con productores asignados.';
+      driversStatus.hidden = !driversStatus.textContent;
+    });
+  }
+
   function render(row, addedRoute) {
     const product = selected(row, 'collection_type');
     const reservations = occupied(row);
@@ -44,6 +88,7 @@
     row.el.querySelector('[data-used-resources]').hidden = !reservations.some(item => (
       item.driver === selected(row, 'driver') || item.vehicle === selected(row, 'vehicle')
     ));
+    updateAssignedDrivers();
   }
   function push(initial = {}) {
     if (active.length >= catalog.limits.assignments) return;
@@ -51,6 +96,7 @@
     const row = {el, routes: new Set(initial.routes || (initial.route ? [initial.route] : [])), producers: new Set(initial.producers || [])};
     row.updateProducers = window.createScheduleProducerPicker(el.querySelector('[data-producer-picker]'), {
       limit: catalog.limits.producers,
+      onChange: updateAssignedDrivers,
     });
     for (const [name, items] of [['driver', catalog.drivers], ['vehicle', catalog.vehicles]]) {
       const select = el.querySelector('[data-field="' + name + '"]');
@@ -72,6 +118,7 @@
       active.splice(active.indexOf(row), 1);
       el.remove();
       if (!active.length) push();
+      updateAssignedDrivers();
     });
     active.push(row); rows.append(el); render(row);
   }
@@ -79,6 +126,10 @@
   try { initial = JSON.parse(data.value); } catch { initial = []; }
   if (Array.isArray(initial) && initial.length) initial.forEach(push); else push();
   add.disabled = false; save.disabled = false;
+  if (typeof driversPanel.showPopover === 'function') {
+    driversPanel.hidden = false;
+    driversToggle.hidden = false;
+  }
   add.addEventListener('click', () => push());
   let pending = 0;
   async function fetchDate() {
@@ -90,6 +141,8 @@
     retry.hidden = true;
     save.disabled = true;
     overview.replaceChildren();
+    bookedDate = null;
+    updateAssignedDrivers();
     if (!requestedDate) {
       availability.textContent = 'Seleccione una fecha para consultar sus asignaciones.';
       return;

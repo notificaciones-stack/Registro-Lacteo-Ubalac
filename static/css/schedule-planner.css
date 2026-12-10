@@ -11,6 +11,33 @@
 .planner-saved-list li + li { border-top: 1px solid #dce9e4; }
 .planner-saved-list p { margin: .2rem 0; }
 .planner-saved-actions { display: flex; flex-wrap: wrap; gap: .35rem .8rem; }
+.planner-drivers-toggle:not([hidden]) {
+  position: fixed;
+  right: max(.75rem, env(safe-area-inset-right));
+  bottom: max(.75rem, env(safe-area-inset-bottom));
+  z-index: 10;
+  gap: .45rem;
+  box-shadow: var(--shadow);
+}
+.planner-drivers {
+  position: fixed;
+  inset: auto max(.75rem, env(safe-area-inset-right)) calc(4rem + env(safe-area-inset-bottom)) auto;
+  width: min(23rem, calc(100vw - 1.5rem));
+  max-height: min(23rem, 55dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  margin: 0;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: inherit;
+  box-shadow: var(--shadow);
+}
+.planner-drivers-heading { display: flex; justify-content: space-between; align-items: center; gap: .6rem; }
+.planner-drivers-heading h2 { margin: 0; font-size: 1rem; }
+.planner-drivers > .help-text { margin: .5rem 0; }
 .planner-row { border-top: 3px solid #2c7867; }
 .planner-row-heading, .planner-footer-heading { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: .8rem; flex-wrap: wrap; }
 .planner-fields { display: grid; grid-template-columns: minmax(0, .65fr) minmax(0, .7fr) repeat(3, minmax(0, 1fr)); gap: .7rem; }

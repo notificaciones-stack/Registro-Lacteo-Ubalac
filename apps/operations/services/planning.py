@@ -105,12 +105,15 @@ def bookings(day, *, exclude_pk=None):
     qs = RouteSchedule.objects.filter(scheduled_date=day).exclude(status=RouteSchedule.Status.CANCELLED)
     if exclude_pk:
         qs = qs.exclude(pk=exclude_pk)
-    qs = qs.order_by().only("id", "shift", "collection_type", "driver", "vehicle", "route").prefetch_related(
+    qs = qs.order_by().select_related("driver").only(
+        "id", "shift", "collection_type", "driver__first_name", "driver__last_name", "driver__username", "vehicle", "route",
+    ).prefetch_related(
         Prefetch("producers", queryset=Producer.objects.only("id").order_by())
     )
     return [
         {"id": str(row.pk), "shift": row.shift, "collection_type": row.collection_type,
-         "driver": str(row.driver_id), "vehicle": str(row.vehicle_id), "route": str(row.route_id),
+         "driver": str(row.driver_id), "driver_label": row.driver.get_full_name() or row.driver.username,
+         "vehicle": str(row.vehicle_id), "route": str(row.route_id),
          "producers": [str(producer.pk) for producer in row.producers.all()]}
         for row in qs
     ]

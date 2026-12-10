@@ -64,6 +64,19 @@
   </section>
 </form>
 
+<button type="button" class="button button-secondary planner-drivers-toggle"
+        popovertarget="planner-drivers" data-drivers-toggle hidden>
+  Conductores asignados <span class="badge badge-muted" data-drivers-count aria-live="polite">0</span>
+</button>
+<section id="planner-drivers" class="planner-drivers" popover aria-labelledby="planner-drivers-heading" hidden>
+  <div class="planner-drivers-heading">
+    <h2 id="planner-drivers-heading">Conductores asignados</h2>
+    <button type="button" class="button button-secondary" popovertarget="planner-drivers" popovertargetaction="hide">Cerrar</button>
+  </div>
+  <p class="help-text" data-drivers-status></p>
+  <ul class="planner-saved-list" data-drivers-list></ul>
+</section>
+
 <template id="schedule-assignment-template">
   <section class="panel planner-row">
     <div class="planner-row-heading">
