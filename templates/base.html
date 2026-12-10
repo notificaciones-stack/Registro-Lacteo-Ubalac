@@ -44,6 +44,7 @@
     {% endif %}
     {% block content %}{% endblock %}
   </main>
+  {% block floating_controls %}{% endblock %}
 
   {% if user.is_authenticated %}
     <footer class="footer">VillaTech · Sistema de recepción de productos UBALAC</footer>

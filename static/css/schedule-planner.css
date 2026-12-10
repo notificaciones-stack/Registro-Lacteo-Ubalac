@@ -11,23 +11,60 @@
 .planner-saved-list li + li { border-top: 1px solid #dce9e4; }
 .planner-saved-list p { margin: .2rem 0; }
 .planner-saved-actions { display: flex; flex-wrap: wrap; gap: .35rem .8rem; }
-.planner-drivers-toggle:not([hidden]) {
+.planner-drivers-toggle[hidden] { display: none; }
+.button.planner-drivers-toggle {
   position: fixed;
-  right: max(.75rem, env(safe-area-inset-right));
-  bottom: max(.75rem, env(safe-area-inset-bottom));
+  inset: 3rem 0 0 auto;
+  width: calc(2.75rem + env(safe-area-inset-right));
+  height: fit-content;
+  margin-block: auto;
   z-index: 10;
-  gap: .45rem;
-  box-shadow: var(--shadow);
+  flex-direction: column;
+  gap: .62rem;
+  padding: .72rem env(safe-area-inset-right) .72rem 0;
+  border: 1px solid #1f6659;
+  border-right: 0;
+  border-radius: 13px 0 0 13px;
+  background: #174b46;
+  color: #fff;
+  box-shadow: -3px 4px 14px rgba(13, 55, 51, .18);
+}
+.button.planner-drivers-toggle:hover,
+.planner-drivers-toggle:has(+ .planner-drivers:popover-open) {
+  background: #206458;
+  transform: none;
+}
+.planner-drivers-toggle:focus-visible { outline-offset: -4px; }
+.planner-drivers-toggle svg {
+  width: 1.15rem;
+  height: 1.15rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.planner-drivers-label { writing-mode: vertical-rl; font-size: .79rem; }
+.planner-drivers-toggle .badge {
+  min-width: 1.45rem;
+  padding: .12rem .25rem;
+  background: #d9f3e9;
+  color: #174b46;
+  font-variant-numeric: tabular-nums;
+}
+.app-workspace .page-shell:has(+ .planner-drivers-toggle:not([hidden])) {
+  padding-right: calc(2rem + env(safe-area-inset-right));
 }
 .planner-drivers {
   position: fixed;
-  inset: auto max(.75rem, env(safe-area-inset-right)) calc(4rem + env(safe-area-inset-bottom)) auto;
-  width: min(23rem, calc(100vw - 1.5rem));
+  inset: 3rem calc(3.25rem + env(safe-area-inset-right)) 0 auto;
+  width: min(23rem, calc(100% - 4rem - env(safe-area-inset-right)));
+  height: fit-content;
   max-height: min(23rem, 55dvh);
   overflow: auto;
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
-  margin: 0;
+  margin: auto 0;
   padding: 1rem;
   border: 1px solid var(--border);
   border-radius: 14px;
@@ -84,6 +121,9 @@
   .planner-list-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 720px) {
+  .app-workspace .page-shell:has(+ .planner-drivers-toggle:not([hidden])) {
+    padding-right: calc(2.5rem + env(safe-area-inset-right));
+  }
   .planner-header, .planner-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .planner-header { grid-template-columns: 1fr; }
   .planner-fields [data-control] { grid-column: 1 / -1; }

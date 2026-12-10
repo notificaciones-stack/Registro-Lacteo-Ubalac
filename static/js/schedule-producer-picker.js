@@ -121,7 +121,7 @@
       selected = selection;
       hasRoutes = routesSelected;
       if (addedRoute) selectProducers(availableRoutedChoices().filter(
-        item => (item.routes || [item.route]).includes(addedRoute),
+        item => !item.alreadyAssigned && (item.routes || [item.route]).includes(addedRoute),
       ));
       render();
     };

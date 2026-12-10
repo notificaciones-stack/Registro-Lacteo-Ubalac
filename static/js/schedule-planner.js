@@ -71,12 +71,20 @@
   function render(row, addedRoute) {
     const product = selected(row, 'collection_type');
     const reservations = occupied(row);
-    const blocked = new Set(reservations.filter(item => item.collection_type === product).flatMap(item => item.producers));
+    const assigned = new Set(reservations.filter(item => item.collection_type === product).flatMap(item => item.producers));
+    if (addedRoute) {
+      const shift = selected(row, 'shift');
+      for (const other of active) {
+        if (other === row || selected(other, 'shift') !== shift || selected(other, 'collection_type') !== product) continue;
+        for (const id of other.producers) assigned.add(id);
+      }
+    }
     const choices = catalog.producers.map(producer => ({
       ...producer,
       available: row.routes.size > 0 && (!(producer.routes || (producer.route ? [producer.route] : [])).length
         || (producer.routes || [producer.route]).some(route => row.routes.has(route))) &&
-        producer.products.includes(product) && !blocked.has(producer.id),
+        producer.products.includes(product),
+      alreadyAssigned: assigned.has(producer.id),
     }));
     const allowed = new Set(choices.filter(item => item.available).map(item => item.id));
     row.producers = new Set([...row.producers].filter(id => allowed.has(id)));

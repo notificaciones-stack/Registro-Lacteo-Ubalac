@@ -237,7 +237,7 @@ class PlanningWorkflowTests(TestCase):
 
     def test_client_cannot_double_book_resources_or_save_partial_batch(self):
         first = self.row()
-        for resource in ("driver", "vehicle", "producers"):
+        for resource in ("driver", "vehicle"):
             with self.subTest(resource=resource):
                 response = self.post_plan(first, self.row(1, **{resource: first[resource]}), send=True)
                 self.assertContains(response, "Asignación 2")
@@ -268,6 +268,24 @@ class PlanningWorkflowTests(TestCase):
         self.assertEqual(self.producers[0].assigned_driver, self.drivers[0])
         response = self.client.get(reverse("operations:schedule_availability"), {"date": self.day})
         self.assertCountEqual([item["collection_type"] for item in response.json()["bookings"]], ["MILK", "WHEY"])
+
+    def test_same_producer_can_be_visited_twice_in_the_same_shift(self):
+        first = self.row()
+        second = self.row(1, route=first["route"], producers=first["producers"])
+        next_day = self.day + timedelta(days=1)
+
+        self.assertEqual(self.post_plan(first, second).status_code, 302)
+        self.assertEqual(self.post_plan(first, day=next_day).status_code, 302)
+        self.assertEqual(self.post_plan(second, day=next_day).status_code, 302)
+
+        for day in (self.day, next_day):
+            visits = RouteSchedule.objects.filter(
+                scheduled_date=day, shift="DAY", collection_type="MILK",
+                route=self.routes[0], producers=self.producers[0],
+            )
+            self.assertCountEqual(
+                visits.values_list("driver_id", flat=True), [self.drivers[0].pk, self.drivers[1].pk],
+            )
 
     def test_malformed_and_inactive_choices_are_rejected(self):
         self.vehicles[1].active = False

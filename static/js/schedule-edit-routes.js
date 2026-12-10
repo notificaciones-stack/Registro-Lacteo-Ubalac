@@ -18,7 +18,7 @@
   function filter(preserveSelection = false, addedRoute) {
     const routes = new Set(routeChecks.filter(check => check.checked).map(check => check.value));
     const reservations = bookedDate === date.value ? booked : [];
-    const blocked = new Set(reservations.filter(item => item.shift === shift.value && item.collection_type === product.value)
+    const assigned = new Set(reservations.filter(item => item.shift === shift.value && item.collection_type === product.value)
       .flatMap(item => item.producers));
     const choices = [];
     const selected = new Set();
@@ -29,7 +29,7 @@
           || (data.routes || [data.route]).some(route => routes.has(route)));
       if (check && !eligible && !preserveSelection) check.checked = false;
       if (check?.checked) selected.add(data.id);
-      choices.push({...data, available: eligible && !blocked.has(data.id)});
+      choices.push({...data, available: eligible, alreadyAssigned: assigned.has(data.id)});
     }
     updateProducers(choices, selected, routes.size > 0, addedRoute);
   }

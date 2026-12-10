@@ -20,7 +20,7 @@ from .dispatch import incompatible_producers, producer_problem, producer_product
 DRIVER_ROLES = (User.Role.DRIVER, User.Role.COLLECTOR)
 MAX_ASSIGNMENTS = 50
 MAX_PRODUCERS = 500
-_RESOURCE_LABELS = {"driver": "el conductor", "vehicle": "el camión", "route": "la ruta", "producers": "uno o más productores"}
+_RESOURCE_LABELS = {"driver": "el conductor", "vehicle": "el camión"}
 
 
 def tomorrow():
@@ -121,17 +121,15 @@ def bookings(day, *, exclude_pk=None):
 
 def _resource_keys(row):
     shift = row["shift"]
-    for name in ("driver", "vehicle"):
+    for name in _RESOURCE_LABELS:
         yield name, (shift, name, str(row[name]))
-    for producer in row["producers"]:
-        yield "producers", (shift, "producer", row["collection_type"], str(producer))
 
 
 def booking_conflicts(rows, occupied):
     reserved = {key for row in occupied for _, key in _resource_keys(row)}
     for index, row in enumerate(rows, start=1):
         keys = tuple(_resource_keys(row))
-        fields = list(dict.fromkeys(name for name, key in keys if key in reserved))
+        fields = [name for name, key in keys if key in reserved]
         if fields:
             labels = ", ".join(_RESOURCE_LABELS[name] for name in fields)
             yield index, f"Ya está reservado en este turno: {labels}. Revise las asignaciones guardadas del día para editar la que corresponde, o elija otros recursos."
@@ -141,9 +139,8 @@ def booking_conflicts(rows, occupied):
 def schedule_booking(form):
     values = form.cleaned_data
     return {
-        "shift": values["shift"], "collection_type": values["collection_type"],
-        **{name: values[name].pk for name in ("driver", "vehicle", "route")},
-        "producers": [producer.pk for producer in values["producers"]],
+        "shift": values["shift"],
+        **{name: values[name].pk for name in _RESOURCE_LABELS},
     }
 
 
