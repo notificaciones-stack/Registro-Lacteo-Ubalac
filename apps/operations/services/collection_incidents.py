@@ -67,7 +67,7 @@ def submit_collection_incident(*, external_id, user, request, **data):
         return item, False
 
     ProducerCollectionIncident.objects.create(
-        request=item, producer_route_id=producer.assigned_route_id,
+        request=item, producer_route_id=trip.route_id,
         producer_outside_schedule=not assigned_to_trip, **data,
     )
     record_event(actor=user, action=AuditEvent.Action.CREATE, instance=item, changes={

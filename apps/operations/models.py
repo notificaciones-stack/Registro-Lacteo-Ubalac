@@ -45,19 +45,21 @@ class Producer(UUIDTimeStampedModel):
     active = models.BooleanField(default=True, db_index=True)
     products = models.ManyToManyField("CollectionProduct", through="ProducerProduct", related_name="producers")
     deductions = models.ManyToManyField("FiscalParameter", blank=True, related_name="producers")
-    assigned_driver = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="primary_producers")
-    assigned_route = models.ForeignKey("Route", null=True, blank=True, on_delete=models.SET_NULL, related_name="assigned_producers")
-    additional_routes = models.ManyToManyField("Route", blank=True, related_name="additional_producers")
-    assigned_vehicle = models.ForeignKey("Vehicle", null=True, blank=True, on_delete=models.SET_NULL, related_name="assigned_producers")
+    source_provider_id = models.UUIDField(null=True, blank=True, db_index=True)
 
     class Meta:
         ordering = ["name"]
         constraints = [
             models.UniqueConstraint(
-                fields=["document_type", "document_number"],
-                name="unique_producer_document",
+                fields=["document_type", "document_number", "name"],
+                name="unique_producer_document_name",
                 condition=~Q(document_number=""),
-            )
+            ),
+            models.UniqueConstraint(
+                fields=["source_provider_id", "name"],
+                name="unique_source_provider_name",
+                condition=Q(source_provider_id__isnull=False),
+            ),
         ]
 
     def save(self, *args, **kwargs):
@@ -67,8 +69,6 @@ class Producer(UUIDTimeStampedModel):
 
     def clean(self):
         self.document_type = (self.document_type or "").upper().strip()
-        from .assignment_defaults import complete_producer_assignment
-        complete_producer_assignment(self)
         self.document_number = "".join((self.document_number or "").split()).upper()
         if self.fiscal_category != self.FiscalCategory.SMALL:
             errors = {}

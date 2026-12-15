@@ -63,6 +63,7 @@ class CollectionProducerSerializer(serializers.ModelSerializer):
     assigned_to_trip = serializers.BooleanField(read_only=True)
     requires_review = serializers.SerializerMethodField()
     product_ids = serializers.SerializerMethodField()
+    assigned_route = serializers.SerializerMethodField()
     assigned_routes = serializers.SerializerMethodField()
 
     def get_requires_review(self, obj):
@@ -77,9 +78,16 @@ class CollectionProducerSerializer(serializers.ModelSerializer):
         implicit_milk_id = self.context.get("implicit_milk_id")
         return [str(implicit_milk_id)] if implicit_milk_id else []
 
+    def get_assigned_route(self, obj):
+        routes = self.get_assigned_routes(obj)
+        return routes[0] if routes else None
+
     def get_assigned_routes(self, obj):
-        from apps.operations.assignments import producer_route_ids
-        return [str(route_id) for route_id in producer_route_ids(obj)]
+        trip = self.context.get("trip")
+        if not trip or not obj.assigned_to_trip:
+            return []
+        route_id = trip.schedule.producer_routes.get(str(obj.pk), str(trip.route_id)) if trip.schedule_id else str(trip.route_id)
+        return [route_id]
 
     class Meta:
         model = Producer
@@ -88,7 +96,25 @@ class CollectionProducerSerializer(serializers.ModelSerializer):
 
 class ProducerSerializer(serializers.ModelSerializer):
     product_prices = serializers.SerializerMethodField()
+    assigned_driver = serializers.SerializerMethodField()
+    assigned_route = serializers.SerializerMethodField()
     assigned_routes = serializers.SerializerMethodField()
+    assigned_vehicle = serializers.SerializerMethodField()
+
+    def get_assigned_driver(self, obj):
+        return self._legacy_assignment(obj).get("assigned_driver")
+
+    def get_assigned_route(self, obj):
+        return self._legacy_assignment(obj).get("assigned_route")
+
+    def get_assigned_routes(self, obj):
+        return self._legacy_assignment(obj).get("assigned_routes", [])
+
+    def get_assigned_vehicle(self, obj):
+        return self._legacy_assignment(obj).get("assigned_vehicle")
+
+    def _legacy_assignment(self, obj):
+        return self.context.get("legacy_assignments", {}).get(str(obj.pk), {})
 
     def get_product_prices(self, obj):
         prices = list(obj.product_prices.all()) if "implicit_milk" in self.context else list(obj.product_prices.select_related("product").all())
@@ -96,10 +122,6 @@ class ProducerSerializer(serializers.ModelSerializer):
         if not prices and implicit:
             return [{"product": str(implicit.pk), "product_name": implicit.name, "unit_price": None}]
         return [{"product": str(p.product_id), "product_name": p.product.name, "unit_price": str(p.unit_price) if p.unit_price is not None else None} for p in prices if p.product.active]
-
-    def get_assigned_routes(self, obj):
-        from apps.operations.assignments import producer_route_ids
-        return [str(route_id) for route_id in producer_route_ids(obj)]
 
     class Meta:
         model = Producer

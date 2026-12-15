@@ -35,12 +35,4 @@ document.addEventListener('DOMContentLoaded', () => {
     // Keep existing explicit assignments on edit; fill only missing unique values.
     if (driver.value || route?.value || vehicle?.value) update(null);
   }
-  const producer = find('producer');
-  if (producer?.dataset.producers) {
-    const data = JSON.parse(producer.dataset.producers);
-    producer.addEventListener('change', () => {
-      const p = data.find(p => p.id === producer.value);
-      if (p) { set(route, p.route); set(find('vehicle'), p.vehicle); }
-    });
-  }
 });

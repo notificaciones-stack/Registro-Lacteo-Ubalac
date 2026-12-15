@@ -22,7 +22,7 @@
               {% if collection %}
                 {% with capture=row.collection_incident %}
                   <td>{{ row.requested_by.get_full_name|default:row.requested_by.username }}<small>{{ capture.vehicle.plate }} · {{ capture.collected_at|date:"d/m/Y H:i" }}</small></td>
-                  <td>{{ capture.trip.route.name }}<small>Del productor · {{ capture.producer_route.name|default:"Sin ruta asignada" }}</small></td>
+                  <td>{{ capture.trip.route.name }}<small>Programada al capturar · {{ capture.producer_route.name|default:"Sin ruta programada" }}</small></td>
                   <td>{{ capture.product.name }}<small>{{ capture.liters|floatformat:2 }} L</small></td>
                 {% endwith %}
               {% else %}

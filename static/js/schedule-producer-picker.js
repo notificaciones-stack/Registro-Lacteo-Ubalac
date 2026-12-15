@@ -2,7 +2,7 @@
   const normalize = text => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase('es').trim();
   const pageSize = 200;
 
-  window.createScheduleProducerPicker = (root, {onChange, limit = Infinity} = {}) => {
+  window.createScheduleProducerPicker = (root, {onChange, onRouteChange, limit = Infinity} = {}) => {
     const search = root.querySelector('[data-producer-search]');
     const options = root.querySelector('[data-producer-options]');
     const picked = root.querySelector('[data-selected]');
@@ -15,9 +15,7 @@
     let hasRoutes = false;
     let visibleCount = pageSize;
 
-    const availableRoutedChoices = () => choices.filter(
-      item => (item.routes || (item.route ? [item.route] : [])).length && item.available && !selected.has(item.id),
-    );
+    const availableChoices = () => choices.filter(item => item.available && !selected.has(item.id));
 
     function selectProducers(items) {
       for (const {id} of items.slice(0, Math.max(0, limit - selected.size))) {
@@ -50,27 +48,41 @@
     function renderGroups(items, reachedLimit) {
       const groups = new Map();
       for (const item of items) {
-        if (!groups.has(item.route)) {
+        if (!groups.has('producers')) {
           const group = document.createElement('div');
           group.className = 'planner-producer-group';
           group.setAttribute('role', 'group');
-          group.setAttribute('aria-label', item.route_label);
+          group.setAttribute('aria-label', 'Productores');
           const heading = document.createElement('strong');
-          heading.textContent = item.route_label;
+          heading.textContent = 'Productores';
           group.append(heading);
-          groups.set(item.route, group);
+          groups.set('producers', group);
         }
-        groups.get(item.route).append(choiceButton(item, true, reachedLimit || !item.available));
+        groups.get('producers').append(choiceButton(item, true, reachedLimit || !item.available));
       }
       options.replaceChildren(...groups.values());
     }
 
     function render() {
       const query = normalize(search.value);
-      const available = availableRoutedChoices();
+      const available = availableChoices();
       const matches = choices.filter(item => !selected.has(item.id) && item.search.includes(query));
       const reachedLimit = selected.size >= limit;
-      picked.replaceChildren(...choices.filter(item => selected.has(item.id)).map(item => choiceButton(item, false)));
+      picked.replaceChildren(...choices.filter(item => selected.has(item.id)).map(item => {
+        const entry = document.createElement('div');
+        entry.className = 'planner-picked-item';
+        entry.append(choiceButton(item, false));
+        const route = document.createElement('select');
+        route.className = 'form-select';
+        route.setAttribute('aria-label', `Ruta programada para ${item.label}`);
+        route.append(new Option('Seleccione una ruta…', ''));
+        for (const option of routeChoices) route.append(new Option(option.label, option.id));
+        route.value = producerRoutes.get(item.id) || '';
+        route.disabled = !routeChoices.length;
+        route.addEventListener('change', () => onRouteChange?.(item.id, route.value));
+        entry.append(route);
+        return entry;
+      }));
       renderGroups(matches.slice(0, visibleCount), reachedLimit);
       more.hidden = matches.length <= visibleCount;
       clear.disabled = selected.size === 0;
@@ -78,7 +90,7 @@
       const capacity = limit - selected.size;
       addAll.textContent = capacity > 0 && available.length > capacity
         ? `Agregar ${capacity} hasta el límite`
-        : 'Agregar todos los de las rutas';
+        : 'Agregar todos los productores';
 
       const messages = [`${selected.size} seleccionados`];
       if (!hasRoutes) messages.push('Seleccione al menos una ruta para agregar productores');
@@ -97,7 +109,7 @@
       if (event.key === 'Enter') event.preventDefault();
     });
     addAll.addEventListener('click', () => {
-      selectProducers(availableRoutedChoices());
+      selectProducers(availableChoices());
       render();
       search.focus();
     });
@@ -116,13 +128,14 @@
     });
     root.hidden = false;
 
-    return (items, selection, routesSelected, addedRoute) => {
-      choices = items.map(item => ({...item, search: normalize(`${item.label} ${item.route_label}`)}));
+    let routeChoices = [];
+    let producerRoutes = new Map();
+    return (items, selection, routesSelected, routes, assignments) => {
+      choices = items.map(item => ({...item, search: normalize(item.label)}));
       selected = selection;
       hasRoutes = routesSelected;
-      if (addedRoute) selectProducers(availableRoutedChoices().filter(
-        item => (item.routes || [item.route]).includes(addedRoute),
-      ));
+      routeChoices = routes || [];
+      producerRoutes = assignments || new Map();
       render();
     };
   };

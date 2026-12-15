@@ -34,7 +34,7 @@ class BusinessReleaseTests(TestCase):
         self.b = Route.objects.create(name="release b")
         self.whey = CollectionProduct.objects.get(code="suero")
         self.special = CollectionProduct.objects.create(code="suero-especial", name="Suero especial", family="WHEY")
-        self.producer = Producer.objects.create(name="Proveedor release", fiscal_category="SMALL", assigned_route=self.b)
+        self.producer = Producer.objects.create(name="Proveedor release", fiscal_category="SMALL")
         ProducerProduct.objects.create(producer=self.producer, product=self.whey, unit_price=1500)
         self.api = APIClient()
         self.api.force_authenticate(self.driver)
@@ -76,6 +76,7 @@ class BusinessReleaseTests(TestCase):
         import json
         assignment = {"driver": str(self.driver.pk), "vehicle": str(self.vehicle.pk),
                       "routes": [str(self.a.pk), str(self.b.pk)], "producers": [str(self.producer.pk)],
+                      "producer_routes": {str(self.producer.pk): str(self.b.pk)},
                       "collection_type": "WHEY", "shift": "DAY"}
         planned = self.client.post(reverse("operations:schedule_create"), {
             "date": self.today.isoformat(), "assignments": json.dumps([assignment, {**assignment, "shift": "NIGHT"}]),

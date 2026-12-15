@@ -118,16 +118,25 @@ class DriverConfigurationTests(TestCase):
         self.assertEqual(self.client.get(reverse("operations:driver_list")).status_code, 403)
         self.assertContains(self.client.get(reverse("operations:driver_self")), "Elena Rojas")
 
-    def test_producer_api_exposes_all_assigned_routes(self):
-        self.producer.assigned_route = self.route
-        self.producer.save(update_fields=["assigned_route"])
-        self.producer.additional_routes.add(self.other_route)
+    def test_producer_api_keeps_legacy_assignment_fields(self):
         api = APIClient()
         api.force_authenticate(self.admin)
         response = api.get(reverse("api-v1:producer-list"))
         item = next(producer for producer in response.data["results"] if producer["id"] == str(self.producer.pk))
-        self.assertEqual(item["assigned_route"], self.route.pk)
-        self.assertEqual(item["assigned_routes"], [str(self.route.pk), str(self.other_route.pk)])
+        self.assertIn("assigned_route", item)
+        self.assertIn("assigned_routes", item)
+        self.assertIn("assigned_driver", item)
+        self.assertIn("assigned_vehicle", item)
+        self.assertIsNone(item["assigned_route"])
+        self.assertEqual(item["assigned_routes"], [])
+        make_schedule(self.driver, self.route, self.vehicle, self.producer)
+        api.force_authenticate(self.driver)
+        response = api.get(reverse("api-v1:driver-configuration"))
+        mobile_item = next(producer for producer in response.data["producers"] if producer["id"] == str(self.producer.pk))
+        self.assertEqual(mobile_item["assigned_driver"], str(self.driver.pk))
+        self.assertEqual(mobile_item["assigned_route"], str(self.route.pk))
+        self.assertEqual(mobile_item["assigned_routes"], [str(self.route.pk)])
+        self.assertEqual(mobile_item["assigned_vehicle"], str(self.vehicle.pk))
 
     def test_driver_profile_never_changes_vehicle_or_historical_routes(self):
         DriverModuleSecurity.objects.create(password_hash=make_password("4826"))

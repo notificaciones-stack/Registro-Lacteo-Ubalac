@@ -73,30 +73,54 @@ class BulkTests(TestCase):
         self.assertEqual(Producer.objects.count(), 1)
         self.assertEqual(Producer.objects.get().name, "VillaTech nueva")
 
-    def test_producer_import_preserves_multiple_routes_and_exports_them(self):
+    def test_repeated_provider_id_imports_named_records_with_same_document(self):
         self.client.force_login(self.admin)
-        morning = Route.objects.create(name="CAPELLANIA AM")
-        afternoon = Route.objects.create(name="CAPELLANIA PM")
-        row = [
-            "Cédula", "1002003", "Productora de prueba", "", "", "", "", "",
-            "Activo", "Cuantías menores", "leche", "", "", "",
-            "CAPELLANIA AM | CAPELLANIA PM", "",
+        original = Producer.objects.create(
+            document_type="NIT", document_number="900865378", name="PLATANILLO",
+            fiscal_category=Producer.FiscalCategory.ELECTRONIC,
+        )
+        rows = [
+            ["NIT", "900865378", "PLATANILLO", "", "", "Carupa", "", "", "Activo",
+             "Facturación electrónica", "leche", "", str(original.pk)],
+            ["NIT", "900865378", "AGROIN CENTRO FRIO", "Finca Centro", "", "Carupa",
+             "Vereda San José", "", "Activo", "Facturación electrónica", "leche", "", str(original.pk)],
+            ["NIT", "900865378", "AGROIN SANTADORA FRIO", "Finca Santadora", "", "Carupa",
+             "Vereda San José", "", "Activo", "Facturación electrónica", "leche", "", str(original.pk)],
         ]
-        self.post("producers", [row])
-        producer = Producer.objects.get(document_number="1002003")
-        self.assertEqual(producer.assigned_route, morning)
-        self.assertEqual(list(producer.additional_routes.all()), [afternoon])
+        created, updated, errors = import_workbook(io.BytesIO(upload("producers", rows).read()), "producers", self.admin)
+        self.assertEqual((created, updated, errors), (2, 1, []))
+        producers = list(Producer.objects.filter(document_number="900865378").order_by("name"))
+        self.assertEqual(len(producers), 3)
+        self.assertEqual(
+            {producer.name for producer in producers},
+            {"PLATANILLO", "AGROIN CENTRO FRIO", "AGROIN SANTADORA FRIO"},
+        )
+        self.assertEqual(
+            {producer.source_provider_id for producer in producers if producer.pk != original.pk},
+            {original.pk},
+        )
 
+        created, updated, errors = import_workbook(io.BytesIO(upload("producers", rows).read()), "producers", self.admin)
+        self.assertEqual((created, updated, errors), (0, 3, []))
         exported = export_workbook("producers")
         sheet = load_workbook(io.BytesIO(exported.content), read_only=True)["Productores"]
-        route_column = HEADERS["producers"].index("Ruta asignada") + 1
-        self.assertEqual(sheet.cell(2, route_column).value, "CAPELLANIA AM|CAPELLANIA PM")
-
+        headers = [sheet.cell(1, column).value for column in range(1, sheet.max_column + 1)]
+        self.assertNotIn("Ruta asignada", headers)
+        self.assertNotIn("Usuario conductor asignado", headers)
+        self.assertNotIn("Placa asignada", headers)
         created, updated, errors = import_workbook(io.BytesIO(exported.content), "producers", self.admin)
-        self.assertEqual((created, updated, errors), (0, 1, []))
-        producer.refresh_from_db()
-        self.assertEqual(producer.assigned_route, morning)
-        self.assertEqual(list(producer.additional_routes.all()), [afternoon])
+        self.assertEqual((created, updated, errors), (0, 3, []))
+
+    def test_exact_document_and_name_duplicate_is_rejected(self):
+        self.client.force_login(self.admin)
+        row = ["NIT", "900865378", "PLATANILLO", "", "", "", "", "", "Activo",
+               "Facturación electrónica", "leche", "", ""]
+        created, updated, errors = import_workbook(
+            io.BytesIO(upload("producers", [row, row]).read()), "producers", self.admin,
+        )
+        self.assertEqual((created, updated), (0, 0))
+        self.assertIn("Identificador repetido", errors[0])
+        self.assertFalse(Producer.objects.exists())
 
     def test_receipt_requires_real_time_and_existing_catalogs(self):
         self.client.force_login(self.admin)

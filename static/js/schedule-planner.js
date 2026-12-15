@@ -68,18 +68,23 @@
     });
   }
 
-  function render(row, addedRoute) {
+  function render(row) {
     const product = selected(row, 'collection_type');
     const reservations = occupied(row);
+    const routeChoices = catalog.routes.filter(route => row.routes.has(route.id));
+    const routeIds = new Set(routeChoices.map(route => route.id));
+    for (const id of row.producers) {
+      if (!routeIds.has(row.producerRoutes.get(id))) {
+        row.producerRoutes.set(id, routeChoices[0]?.id || '');
+      }
+    }
     const choices = catalog.producers.map(producer => ({
       ...producer,
-      available: row.routes.size > 0 && (!(producer.routes || (producer.route ? [producer.route] : [])).length
-        || (producer.routes || [producer.route]).some(route => row.routes.has(route))) &&
-        producer.products.includes(product),
+      available: row.routes.size > 0 && producer.products.includes(product),
     }));
     const allowed = new Set(choices.filter(item => item.available).map(item => item.id));
     row.producers = new Set([...row.producers].filter(id => allowed.has(id)));
-    row.updateProducers(choices, row.producers, row.routes.size > 0, addedRoute);
+    row.updateProducers(choices, row.producers, row.routes.size > 0, routeChoices, row.producerRoutes);
     for (const name of ['driver', 'vehicle']) {
       const select = row.el.querySelector('[data-field="' + name + '"]');
       for (const option of select.options) option.disabled = reservations.some(item => item[name] === option.value);
@@ -92,10 +97,20 @@
   function push(initial = {}) {
     if (active.length >= catalog.limits.assignments) return;
     const el = template.content.firstElementChild.cloneNode(true);
-    const row = {el, routes: new Set(initial.routes || (initial.route ? [initial.route] : [])), producers: new Set(initial.producers || [])};
+    const row = {
+      el,
+      routes: new Set(initial.routes || (initial.route ? [initial.route] : [])),
+      producers: new Set(initial.producers || []),
+      producerRoutes: new Map(Object.entries(initial.producer_routes || {})),
+    };
     row.updateProducers = window.createScheduleProducerPicker(el.querySelector('[data-producer-picker]'), {
       limit: catalog.limits.producers,
-      onChange: updateAssignedDrivers,
+      onChange: (id, addProducer) => {
+        if (addProducer) row.producerRoutes.set(id, [...row.routes][0] || '');
+        else row.producerRoutes.delete(id);
+        updateAssignedDrivers();
+      },
+      onRouteChange: (id, route) => row.producerRoutes.set(id, route),
     });
     for (const [name, items] of [['driver', catalog.drivers], ['vehicle', catalog.vehicles]]) {
       const select = el.querySelector('[data-field="' + name + '"]');
@@ -110,7 +125,7 @@
     }
     el.querySelector('[data-routes]').replaceChildren(...catalog.routes.map(r => mkCheck(r.label, r.id, row.routes.has(r.id), checked => {
       if (checked) row.routes.add(r.id); else row.routes.delete(r.id);
-      render(row, checked ? r.id : undefined);
+      render(row);
     })));
     el.querySelector('[data-notes]').value = initial.notes || '';
     el.querySelector('[data-remove]').addEventListener('click', () => {
@@ -171,10 +186,15 @@
     const assignments = active.map(row => ({
       shift: selected(row, 'shift'), collection_type: selected(row, 'collection_type'),
       driver: selected(row, 'driver'), vehicle: selected(row, 'vehicle'), routes: [...row.routes],
-      producers: [...row.producers], notes: row.el.querySelector('[data-notes]').value,
+      producers: [...row.producers],
+      producer_routes: Object.fromEntries([...row.producers].map(id => [id, row.producerRoutes.get(id) || ''])),
+      notes: row.el.querySelector('[data-notes]').value,
     }));
-    if (assignments.some(row => !row.routes.length || !row.producers.length)) {
-      event.preventDefault(); availability.textContent = 'Cada asignación necesita rutas y productores.'; availability.scrollIntoView();
+    if (assignments.some(row => (
+      !row.routes.length || !row.producers.length
+      || row.producers.some(id => !row.routes.includes(row.producer_routes[id]))
+    ))) {
+      event.preventDefault(); availability.textContent = 'Cada asignación necesita rutas, productores y una ruta seleccionada para cada productor.'; availability.scrollIntoView();
       return;
     }
     data.value = JSON.stringify(assignments);

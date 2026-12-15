@@ -12,7 +12,9 @@
   <form id="schedule-edit" method="post" novalidate>
     {% csrf_token %}{{ form.non_field_errors }}
     {% for field in form %}
-      {% if field.name == "producers" %}
+      {% if field.name == "producer_routes" %}
+        {{ field }}{{ field.errors }}
+      {% elif field.name == "producers" %}
         <fieldset class="planner-producers">
           <legend>{{ field.label }}{% if field.field.required %} *{% endif %}</legend>
           <div data-producer-source>{{ field }}</div>
@@ -31,4 +33,5 @@
   </form>
 </section>
 {{ edit_producers|json_script:"edit-producers" }}
+{{ object.producer_routes|json_script:"edit-producer-routes" }}
 {% endblock %}

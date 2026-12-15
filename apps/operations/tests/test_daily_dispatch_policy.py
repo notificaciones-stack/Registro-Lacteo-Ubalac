@@ -81,9 +81,6 @@ class DailyDispatchTests(TestCase):
 
     def test_today_plan_consumed_and_receipts_follow_its_product_and_producers(self):
         outside = Producer.objects.create(name="Productor fuera de ficha", fiscal_category="SMALL")
-        # The master assignment is deliberately different from the plan.
-        outside.assigned_driver = self.other
-        outside.save()
         plan = make_schedule(self.driver, self.route, self.vehicle, outside)
         other_plan = make_schedule(self.other, self.route, self.other_vehicle, self.producer)
         endpoint = reverse("api-v1:route-trip-list")

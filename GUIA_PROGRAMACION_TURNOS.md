@@ -16,7 +16,7 @@ Si cambia la configuración base de una placa, revise si ya tenía turnos futuro
 
 1. Entre como **Administrador** o **Supervisor**. Abra **Programaciones → Planificar turnos**. La fecha inicial es mañana, según la hora de Colombia. Puede cambiarla.
 2. En **Asignación 1**, elija el turno, el producto y el conductor o la placa. Si el conductor tiene una sola placa disponible, se completa la asignación. El selector indica por qué un conductor no está disponible.
-3. Busque y agregue los productores uno a uno, o pulse **Seleccionar todos los disponibles**. También aparecen productores activos sin ruta asignada en su ficha, siempre que tengan habilitado el producto del turno. Para esa programación se asociarán a la ruta principal seleccionada, sin modificar la ficha del productor.
+3. Busque y agregue los productores uno a uno, o pulse **Seleccionar todos los disponibles**. Al agregar productores, seleccione para cada uno la ruta que le corresponde entre las rutas del turno. Un productor puede tener distintos lugares de recolección y rutas en diferentes programaciones; esta selección no modifica su ficha.
 4. Pulse **Agregar otra asignación** para repetir la operación con otro conductor y placa. La ruta se puede repetir. El conductor y la placa no pueden repetirse dentro del mismo turno y fecha. El productor se reserva por turno y producto. Cambiar de turno o cancelar la fila libera sus recursos según corresponda.
 5. Revise el resumen y pulse **Guardar y enviar Excel**. Si solo quiere guardar, desmarque el envío. Se guarda el lote completo; si hay un conflicto, se muestran las filas que debe ajustar.
 

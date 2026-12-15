@@ -4,14 +4,13 @@ from datetime import timedelta
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import F, Prefetch
+from django.db.models import Prefetch
 from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.auditlog.models import AuditEvent
 from apps.auditlog.services import record_event
 
-from ..assignments import producer_route_ids
 from ..models import CollectionProduct, DriverProfile, Producer, Route, RouteSchedule, RouteTrip, SchedulePlanningDay, Vehicle
 from .schedules import record_schedule_history
 from .dispatch import incompatible_producers, producer_problem, producer_products, product_for
@@ -51,27 +50,15 @@ def missing_vehicle_routes(vehicles):
 
 
 def planning_producers():
-    producers = Producer.objects.select_related("assigned_route").prefetch_related("additional_routes").only(
-        "id", "name", "farm_name", "village", "active", "assigned_route__name",
-    ).order_by(F("assigned_route__name").asc(nulls_first=True), "assigned_route_id", "name", "pk")
+    producers = Producer.objects.only("id", "name", "farm_name", "village", "active").order_by("name", "pk")
     products_by_producer = producer_products()
     families = dict(CollectionProduct.objects.filter(active=True).values_list("code", "family"))
     result = []
     for producer in producers:
-        route_ids = list(producer_route_ids(producer))
-        route_names = ([producer.assigned_route.name] if producer.assigned_route_id else [])
-        additional_routes = [
-            route for route in producer.additional_routes.all()
-            if route.pk != producer.assigned_route_id
-        ]
-        route_names.extend(route.name for route in additional_routes)
         result.append({
             "id": str(producer.pk),
             "label": " · ".join(dict.fromkeys(filter(None, (producer.name, producer.farm_name, producer.village)))),
             "active": producer.active,
-            "route": str(producer.assigned_route_id or (route_ids[0] if route_ids else "")),
-            "routes": [str(route_id) for route_id in route_ids],
-            "route_label": " · ".join(route_names) if route_names else "Sin ruta",
             "products": sorted({
                 families[code] for code in products_by_producer.get(producer.pk, {"leche"})
                 if producer.active and code in families
@@ -153,7 +140,7 @@ def save_batched_schedules(*, day, rows, user, send_email, request=None):
         "driver": User.objects.filter(is_active=True, role__in=DRIVER_ROLES),
         "vehicle": Vehicle.objects.select_for_update().filter(active=True).order_by("pk").prefetch_related("route"),
         "route": Route.objects.filter(active=True),
-        "producers": Producer.objects.filter(active=True).prefetch_related("additional_routes"),
+        "producers": Producer.objects.filter(active=True),
     }
     available = {
         name: queryset.in_bulk({pk for row in rows for pk in (row[name] if name == "producers" else [row[name]])})
@@ -168,14 +155,13 @@ def save_batched_schedules(*, day, rows, user, send_email, request=None):
             errors.append(f"Asignación {index}: selección inactiva o no disponible (conductor, placa o ruta).")
             continue
         producers = [available["producers"].get(pk) for pk in row["producers"]]
-        if any(
-            p is None
-            or (
-                producer_route_ids(p) and not set(producer_route_ids(p)).intersection(selected)
-            )
-            for p in producers
-        ):
-            errors.append(f"Asignación {index}: los productores con ruta asignada deben pertenecer a una de las rutas seleccionadas.")
+        if any(p is None for p in producers):
+            errors.append(f"Asignación {index}: seleccione productores activos.")
+            continue
+        route_by_producer = row.get("producer_routes", {})
+        if any(route_by_producer.get(str(producer.pk), str(row["route"])) not in {str(route_id) for route_id in selected}
+               for producer in producers):
+            errors.append(f"Asignación {index}: asigne cada productor a una de las rutas seleccionadas.")
             continue
         incompatible = incompatible_producers(producers, row["collection_type"], configured)
         if incompatible:
@@ -197,15 +183,7 @@ def save_batched_schedules(*, day, rows, user, send_email, request=None):
             driver=available["driver"][row["driver"]], route=available["route"][row["route"]],
             vehicle=available["vehicle"][row["vehicle"]], notes=row["notes"], created_by=user, updated_by=user,
             override_reason="", producer_routes={
-                str(pk): str(
-                    next(
-                        (
-                            route_id for route_id in producer_route_ids(available["producers"][pk])
-                            if route_id in selected
-                        ),
-                        row["route"],
-                    )
-                )
+                str(pk): row.get("producer_routes", {}).get(str(pk), str(row["route"]))
                 for pk in row["producers"]
             },
         )

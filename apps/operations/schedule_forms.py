@@ -38,7 +38,8 @@ class AssignmentForm(forms.Form):
     vehicle = forms.UUIDField(label="Camión")
     route = forms.UUIDField(label="Ruta principal", required=False)
     routes = forms.JSONField(label="Rutas", required=False)
-    
+    producer_routes = forms.JSONField(label="Ruta por productor", required=False)
+
     def clean(self):
         data = super().clean()
         raw = data.get("routes") or ([data["route"]] if data.get("route") else [])
@@ -50,6 +51,29 @@ class AssignmentForm(forms.Form):
             data["route"] = data["routes"][0]
         except ValidationError as error:
             self.add_error("routes", error)
+        raw_producer_routes = data.get("producer_routes") or {}
+        if not isinstance(raw_producer_routes, dict) or any(
+            not isinstance(producer, str) or not isinstance(route, str)
+            for producer, route in raw_producer_routes.items()
+        ):
+            self.add_error("producer_routes", "Asigne una ruta válida a cada productor.")
+        else:
+            try:
+                data["producer_routes"] = {
+                    str(forms.UUIDField().clean(producer)): str(forms.UUIDField().clean(route))
+                    for producer, route in raw_producer_routes.items()
+                }
+            except ValidationError as error:
+                self.add_error("producer_routes", error)
+            else:
+                if data.get("producers"):
+                    producer_ids = {str(producer) for producer in data["producers"]}
+                    routes = {str(route) for route in data.get("routes", [])}
+                    if data["producer_routes"] and (
+                        set(data["producer_routes"]) != producer_ids
+                        or not set(data["producer_routes"].values()) <= routes
+                    ):
+                        self.add_error("producer_routes", "Cada productor debe tener una de las rutas seleccionadas.")
         return data
 
     complete_vehicle_route = forms.BooleanField(label="Vincular la ruta de la placa", required=False)

@@ -37,6 +37,23 @@ from .serializers import (CollectionCaptureSerializer, CollectionProducerSeriali
 from apps.operations.models import CollectionProduct, VehicleInspection
 
 
+def scheduled_producer_assignments(plans):
+    assignments = {}
+    for plan in plans:
+        for producer in plan.producers.all():
+            producer_id = str(producer.pk)
+            route_id = str(plan.producer_routes.get(producer_id, plan.route_id))
+            assignment = assignments.setdefault(producer_id, {
+                "assigned_driver": str(plan.driver_id),
+                "assigned_route": route_id,
+                "assigned_routes": [],
+                "assigned_vehicle": str(plan.vehicle_id),
+            })
+            if route_id not in assignment["assigned_routes"]:
+                assignment["assigned_routes"].append(route_id)
+    return assignments
+
+
 class ProducerRequestViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.CreateModelMixin, viewsets.GenericViewSet):
     serializer_class = ProducerRequestSerializer
     permission_classes = [RoleWritePermission]
@@ -109,7 +126,7 @@ class ProductViewSet(viewsets.ReadOnlyModelViewSet):
 
     def get_queryset(self):
         qs = super().get_queryset()
-        if field_driver(self.request.user):
+        if field_driver(self.request.user) and getattr(self, "action", None) != "collection":
             plans = runnable_plans(self.request.user, today_only=True).values_list("collection_type", flat=True)
             return qs.filter(family__in=plans)
         return qs
@@ -192,9 +209,16 @@ class CollectionProducerPagination(PageNumberPagination):
 class ProducerViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = ProducerSerializer
     permission_classes = [RoleWritePermission]
-    queryset = Producer.objects.filter(active=True).prefetch_related("additional_routes")
+    queryset = Producer.objects.filter(active=True)
     search_fields = ["name", "document_number", "farm_name"]
     ordering_fields = ["name", "document_number"]
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        if field_driver(self.request.user):
+            plans = list(runnable_plans(self.request.user, today_only=True).prefetch_related("producers"))
+            context["legacy_assignments"] = scheduled_producer_assignments(plans)
+        return context
 
     def get_queryset(self):
         if field_driver(self.request.user):
@@ -211,6 +235,7 @@ class ProducerViewSet(viewsets.ReadOnlyModelViewSet):
         if not field_driver(request.user):
             return Response({"detail": "Disponible solo para conductores y recolectores."}, status=403)
         trip_param = request.query_params.get("trip")
+        trip = None
         assigned = Value(False)
         if trip_param is not None or request.query_params.get("scope") != "directory":
             trip_id = serializers.UUIDField().run_validation(trip_param)
@@ -219,10 +244,11 @@ class ProducerViewSet(viewsets.ReadOnlyModelViewSet):
         context = {
             **self.get_serializer_context(),
             "implicit_milk_id": CollectionProduct.objects.filter(code="leche", active=True).values_list("pk", flat=True).first(),
+            "trip": trip,
         }
         producers = Producer.objects.all() if request.query_params.get("include_inactive") == "1" else self.queryset
         catalog = (producers.annotate(assigned_to_trip=assigned)
-                   .prefetch_related("product_prices__product", "additional_routes").order_by("-assigned_to_trip", "name", "pk"))
+                   .prefetch_related("product_prices__product").order_by("-assigned_to_trip", "name", "pk"))
         catalog = self.filter_queryset(catalog)
         page = self.paginate_queryset(catalog)
         if page is not None:
@@ -290,9 +316,12 @@ class DriverConfigurationView(APIView):
         for key, level in (("planning", VIEW), ("reopen", EDIT)):
             if not access.explicit(key):
                 accesses[key] = level
-        producers = (Producer.objects.filter(pk__in=producer_ids).prefetch_related("product_prices__product", "additional_routes")
+        producers = (Producer.objects.filter(pk__in=producer_ids).prefetch_related("product_prices__product")
                      if access.allows("receipts") else Producer.objects.none())
-        context = {"implicit_milk": next((item for item in products if item.code == "leche"), None)}
+        context = {
+            "implicit_milk": next((item for item in products if item.code == "leche"), None),
+            "legacy_assignments": scheduled_producer_assignments(context_plans),
+        }
         codes_to_id = {p.code: p.pk for p in CollectionProduct.objects.filter(active=True, code__in=PRODUCT_CODES.values())}
         return Response({
             "plan_governed": True, "business_date": today, "module_access": accesses,

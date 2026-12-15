@@ -43,9 +43,9 @@ class PlanningWorkflowTests(TestCase):
         cls.producers = [
             Producer.objects.create(
                 name=f"Productor {i}", farm_name=f"Finca {i}", village="Vereda de prueba",
-                fiscal_category=Producer.FiscalCategory.SMALL, assigned_driver=driver, assigned_route=route,
+                fiscal_category=Producer.FiscalCategory.SMALL,
             )
-            for i, (driver, route) in enumerate(zip(cls.drivers, cls.routes))
+            for i in range(len(cls.drivers))
         ]
         for producer in cls.producers:
             for product in CollectionProduct.objects.filter(code__in=("leche", "suero")):
@@ -99,7 +99,7 @@ class PlanningWorkflowTests(TestCase):
         self.assertIsNone(plate.driver_id)
         self.assertEqual(RouteSchedule.objects.get().vehicle_id, plate.pk)
 
-    def test_producer_without_master_route_can_be_searched_and_assigned(self):
+    def test_producer_can_be_searched_and_assigned_to_programmed_routes(self):
         producer = Producer.objects.create(
             name="Productor sin ruta", farm_name="Finca independiente",
             fiscal_category=Producer.FiscalCategory.SMALL,
@@ -111,10 +111,10 @@ class PlanningWorkflowTests(TestCase):
         catalog_producer = next(
             item for item in page.context["catalog"]["producers"] if item["id"] == str(producer.pk)
         )
-        self.assertEqual(catalog_producer["route"], "")
-        self.assertEqual(catalog_producer["route_label"], "Sin ruta")
+        self.assertNotIn("route", catalog_producer)
+        self.assertNotIn("routes", catalog_producer)
         self.assertIn("MILK", catalog_producer["products"])
-        self.assertContains(page, "sin ruta en su ficha")
+        self.assertContains(page, "Las rutas, el conductor y el vehículo se definen en esta programación")
 
         routes = [str(self.routes[0].pk), str(self.routes[1].pk)]
         response = self.post_plan(self.row(0, routes=routes, producers=[str(producer.pk)]))
@@ -122,43 +122,56 @@ class PlanningWorkflowTests(TestCase):
         schedule = RouteSchedule.objects.get()
         self.assertEqual(list(schedule.producers.all()), [producer])
         self.assertEqual(schedule.producer_routes[str(producer.pk)], routes[0])
-        producer.refresh_from_db()
-        self.assertIsNone(producer.assigned_route_id)
 
-    def test_producer_assigned_to_multiple_routes_can_be_scheduled_on_either(self):
+    def test_producer_route_is_set_by_the_schedule_not_the_producer(self):
         producer = self.producers[0]
-        producer.additional_routes.add(self.routes[1])
-        page = self.client.get(reverse("operations:schedule_create"))
-        catalog_producer = next(
-            item for item in page.context["catalog"]["producers"] if item["id"] == str(producer.pk)
-        )
-        self.assertEqual(catalog_producer["routes"], [str(self.routes[0].pk), str(self.routes[1].pk)])
-
         row = self.row(0, route=str(self.routes[1].pk), routes=[str(self.routes[1].pk)])
         self.assertEqual(self.post_plan(row).status_code, 302)
         schedule = RouteSchedule.objects.get()
         self.assertEqual(schedule.producer_routes[str(producer.pk)], str(self.routes[1].pk))
 
-    def test_create_and_edit_list_producers_by_route_independently_of_driver(self):
-        same_route = Producer.objects.create(name="Productor sin conductor", assigned_route=self.routes[0])
-        no_route = Producer.objects.create(name="Productor sin ruta", assigned_driver=self.drivers[2])
-        inactive = Producer.objects.create(name="Productor inactivo", active=False, assigned_route=self.routes[0])
+    def test_schedule_can_assign_different_routes_to_named_producers(self):
+        routes = [str(self.routes[0].pk), str(self.routes[1].pk)]
+        row = self.row(
+            0, routes=routes,
+            producers=[str(self.producers[0].pk), str(self.producers[1].pk)],
+            producer_routes={
+                str(self.producers[0].pk): routes[0],
+                str(self.producers[1].pk): routes[1],
+            },
+        )
+        self.assertEqual(self.post_plan(row).status_code, 302)
+        schedule = RouteSchedule.objects.get()
+        self.assertEqual(schedule.producer_routes[str(self.producers[0].pk)], routes[0])
+        self.assertEqual(schedule.producer_routes[str(self.producers[1].pk)], routes[1])
+
+    def test_schedule_rejects_producer_route_outside_selected_routes(self):
+        routes = [str(self.routes[0].pk)]
+        row = self.row(
+            0, routes=routes,
+            producer_routes={str(self.producers[0].pk): str(self.routes[1].pk)},
+        )
+        response = self.post_plan(row)
+        self.assertContains(response, "Cada productor debe tener una de las rutas seleccionadas")
+        self.assertFalse(RouteSchedule.objects.exists())
+
+    def test_create_and_edit_list_producers_independently_of_route(self):
+        independent = Producer.objects.create(name="Productor independiente")
+        inactive = Producer.objects.create(name="Productor inactivo", active=False)
         self.assertEqual(self.post_plan(self.row(producers=[
-            str(self.producers[0].pk), str(same_route.pk), str(no_route.pk),
+            str(self.producers[0].pk), str(independent.pk),
         ])).status_code, 302)
         schedule = RouteSchedule.objects.get()
         create = self.client.get(reverse("operations:schedule_create"))
         edit = self.client.get(reverse("operations:schedule_update", args=[schedule.pk]))
         for catalog in (create.context["catalog"]["producers"], edit.context["edit_producers"]):
             producers = {item["id"]: item for item in catalog}
-            self.assertEqual(producers[str(same_route.pk)]["route_label"], self.routes[0].name)
-            self.assertEqual(producers[str(self.producers[0].pk)]["route"], str(self.routes[0].pk))
-            self.assertEqual(producers[str(self.producers[1].pk)]["route"], str(self.routes[1].pk))
-            self.assertEqual(producers[str(no_route.pk)]["route_label"], "Sin ruta")
+            self.assertNotIn("route", producers[str(independent.pk)])
+            self.assertNotIn("routes", producers[str(self.producers[0].pk)])
             self.assertFalse(producers[str(inactive.pk)]["active"])
             self.assertEqual(producers[str(inactive.pk)]["products"], [])
 
-    def test_schedule_editor_can_add_unrouted_producer_to_multiroute_plan(self):
+    def test_schedule_editor_can_add_any_producer_to_multiroute_plan(self):
         self.assertEqual(self.post_plan(self.row()).status_code, 302)
         schedule = RouteSchedule.objects.get()
         producer = Producer.objects.create(
@@ -175,15 +188,13 @@ class PlanningWorkflowTests(TestCase):
                            producers=[str(self.producers[0].pk), str(producer.pk)]),
                 "scheduled_date": self.day.isoformat(),
                 "status": "PLANNED",
-                "change_reason": "Se agrega productor sin ruta.",
+                "change_reason": "Se agrega productor a la programación.",
             },
         )
         self.assertEqual(response.status_code, 302)
         schedule.refresh_from_db()
         self.assertEqual(set(schedule.producers.values_list("pk", flat=True)), {self.producers[0].pk, producer.pk})
         self.assertEqual(schedule.producer_routes[str(producer.pk)], str(self.routes[0].pk))
-        producer.refresh_from_db()
-        self.assertIsNone(producer.assigned_route_id)
 
     def test_programming_editor_needs_no_fleet_write_to_plan_vehicle(self):
         ModuleRule.objects.create(user=self.supervisor, module="vehicles", level="VIEW")
@@ -193,10 +204,11 @@ class PlanningWorkflowTests(TestCase):
         plate.refresh_from_db()
         self.assertIsNone(plate.route_id)
 
-    def test_multiroute_plan_rejects_a_producer_from_an_unselected_route(self):
+    def test_multiroute_plan_accepts_producers_without_master_route_assignments(self):
         result = self.post_plan(self.row(routes=[str(r.pk) for r in self.routes[1:]]))
-        self.assertContains(result, "los productores con ruta asignada deben pertenecer")
-        self.assertFalse(RouteSchedule.objects.exists())
+        self.assertEqual(result.status_code, 302)
+        schedule = RouteSchedule.objects.get()
+        self.assertEqual(schedule.producer_routes[str(self.producers[0].pk)], str(self.routes[1].pk))
 
     def test_batch_email_contains_whole_date_and_exports_typed_tables(self):
         self.assertEqual(self.post_plan(self.row(2, collection_type="WHEY")).status_code, 302)
@@ -264,8 +276,6 @@ class PlanningWorkflowTests(TestCase):
         route = RouteSchedule.objects.get(collection_type="WHEY")
         self.assertEqual(route.driver, self.drivers[1])
         self.assertEqual(list(route.producers.all()), [self.producers[0]])
-        self.producers[0].refresh_from_db()
-        self.assertEqual(self.producers[0].assigned_driver, self.drivers[0])
         response = self.client.get(reverse("operations:schedule_availability"), {"date": self.day})
         self.assertCountEqual([item["collection_type"] for item in response.json()["bookings"]], ["MILK", "WHEY"])
 
@@ -398,7 +408,7 @@ class PlanningWorkflowTests(TestCase):
         page = self.client.get(reverse("operations:schedule_create"), {"date": self.day.isoformat()})
         self.assertContains(page, "Asignaciones guardadas para la fecha")
         self.assertContains(page, 'popovertarget="planner-drivers"')
-        self.assertContains(page, "Agregar todos los de las rutas")
+        self.assertContains(page, "Agregar todos los productores")
         self.assertContains(page, edit_url)
         self.assertContains(page, cancel_url)
         fetched = self.client.get(reverse("operations:schedule_availability"), {"date": self.day.isoformat()}).json()
@@ -409,7 +419,7 @@ class PlanningWorkflowTests(TestCase):
         self.assertEqual(booking["driver_label"], morning.driver.get_full_name() or morning.driver.username)
         self.assertContains(self.client.get(reverse("operations:schedule_list")), edit_url)
         edit = self.client.get(edit_url)
-        self.assertContains(edit, "Agregar todos los de las rutas")
+        self.assertContains(edit, "Agregar todos los productores")
 
     def test_cancel_releases_the_turn_and_keeps_history(self):
         self.assertEqual(self.post_plan(self.row(), self.row(1, shift="NIGHT"), send=True).status_code, 302)

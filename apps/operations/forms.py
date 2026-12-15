@@ -11,7 +11,7 @@ from django.utils.functional import cached_property
 
 from apps.accounts.models import User
 from .models import CollectionProduct, FiscalParameter, ProducerProduct, DriverProfile, MilkReceipt, Producer, Route, RouteTrip, RouteSchedule, Vehicle, VehicleInspection, WeighbridgeRecord
-from .assignments import assigned_routes, assigned_vehicles, producer_route_ids
+from .assignments import assigned_routes, assigned_vehicles
 
 
 class StyledModelForm(forms.ModelForm):
@@ -28,30 +28,13 @@ class StyledModelForm(forms.ModelForm):
 
 class ProducerForm(StyledModelForm):
     class Media:
-        js = ("js/producer-form.js", "js/assignment-defaults.js")
+        js = ("js/producer-form.js",)
 
     products = forms.ModelMultipleChoiceField(label="Productos que entrega", queryset=CollectionProduct.objects.filter(active=True), widget=forms.CheckboxSelectMultiple)
     deductions = forms.ModelMultipleChoiceField(label="Retenciones e impuestos", queryset=FiscalParameter.objects.all(), required=False, widget=forms.CheckboxSelectMultiple)
-    additional_routes = forms.ModelMultipleChoiceField(
-        label="Rutas adicionales",
-        queryset=Route.objects.filter(active=True),
-        required=False,
-        widget=forms.CheckboxSelectMultiple,
-        help_text="La ruta principal se selecciona arriba; agregue aquí las demás rutas del proveedor.",
-    )
 
     def __init__(self, *args, user=None, **kwargs):
         super().__init__(*args, **kwargs)
-        from .assignment_defaults import assignment_catalog
-        self.fields["assigned_driver"].queryset = User.objects.filter(is_active=True, role__in=[User.Role.DRIVER, User.Role.COLLECTOR])
-        self.fields["assigned_route"].queryset = Route.objects.filter(active=True)
-        if self.instance.pk and not self.instance._state.adding:
-            self.fields["additional_routes"].queryset = Route.objects.filter(
-                models.Q(active=True) | models.Q(pk__in=self.instance.additional_routes.values("pk"))
-            )
-        self.fields["assigned_vehicle"].queryset = Vehicle.objects.filter(active=True)
-        self.fields["assigned_driver"].widget.attrs["data-assignments"] = json.dumps(assignment_catalog())
-        self.fields["assigned_driver"].help_text = "Se completan las opciones únicas. Si hay varias rutas o placas, elija la correspondiente."
         self.fields["document_type"].required = False
         self.fields["document_number"].required = False
         self.can_set_fiscal = user is None or user.is_superuser or user.role == User.Role.ADMIN
@@ -74,8 +57,6 @@ class ProducerForm(StyledModelForm):
             total = sum(p.rate for p in values.get("deductions", []) if p.kind == "WITHHOLDING" and p.active)
             if total > 100:
                 self.add_error("deductions", "Los descuentos no pueden superar el 100 %.")
-        if values.get("assigned_route") in values.get("additional_routes", []):
-            self.add_error("additional_routes", "La ruta principal no debe repetirse entre las rutas adicionales.")
         return values
 
     def _save_m2m(self):
@@ -86,20 +67,13 @@ class ProducerForm(StyledModelForm):
             ProducerProduct.objects.update_or_create(producer=self.instance, product=product, defaults={"unit_price": self.cleaned_data[f"price_{product.pk}"]})
         if self.can_set_fiscal:
             self.instance.deductions.set(self.cleaned_data.get("deductions", []))
-        additional_routes = self.cleaned_data.get("additional_routes", [])
-        self.instance.additional_routes.set(
-            route for route in additional_routes if route != self.cleaned_data.get("assigned_route")
-        )
         from .services.pricing import snapshot_terms
         snapshot_terms(self.instance)
 
     class Meta:
         model = Producer
-        fields = ["fiscal_category", "document_type", "document_number", "name", "farm_name", "phone", "municipality", "village", "notes", "assigned_driver", "assigned_route", "additional_routes", "assigned_vehicle", "products", "deductions"]
+        fields = ["fiscal_category", "document_type", "document_number", "name", "farm_name", "phone", "municipality", "village", "notes", "products", "deductions"]
         labels = {
-            "assigned_driver": "Conductor asignado",
-            "assigned_route": "Ruta principal",
-            "assigned_vehicle": "Placa asignada",
             "fiscal_category": "Clasificación del proveedor",
             "document_type": "Tipo de documento",
             "document_number": "Número de documento",
@@ -191,10 +165,11 @@ class VehicleForm(StyledModelForm):
 
 class RouteScheduleForm(StyledModelForm):
     change_reason = forms.CharField(label="Motivo del ajuste", required=False, max_length=500, widget=forms.Textarea(attrs={"rows": 2}), help_text="Obligatorio cuando modifica una programación ya creada.")
+    producer_routes = forms.JSONField(label="Ruta por productor", required=False, widget=forms.HiddenInput)
 
     class Meta:
         model = RouteSchedule
-        fields = ["scheduled_date", "shift", "collection_type", "driver", "route", "routes", "vehicle", "producers", "status", "notes"]
+        fields = ["scheduled_date", "shift", "collection_type", "driver", "route", "routes", "vehicle", "producers", "producer_routes", "status", "notes"]
         labels = {
             "scheduled_date": "Fecha programada", "shift": "Turno", "collection_type": "Tipo de recolección",
             "driver": "Conductor", "route": "Ruta", "vehicle": "Placa / vehículo",
@@ -222,12 +197,14 @@ class RouteScheduleForm(StyledModelForm):
         selectable = models.Q(active=True)
         if existing:
             selectable |= models.Q(pk__in=self.instance.producers.values("pk"))
-        self.fields["producers"].queryset = Producer.objects.filter(selectable).order_by("name").prefetch_related("additional_routes")
+        self.fields["producers"].queryset = Producer.objects.filter(selectable).order_by("name")
         self.fields["routes"].queryset = Route.objects.filter(active=True)
         self.fields["route"].required = False
         self.fields["route"].widget = forms.HiddenInput()
         if not self.is_bound and existing and not self.instance.routes.exists():
             self.initial["routes"] = [self.instance.route_id]
+        if not self.is_bound and existing:
+            self.initial["producer_routes"] = self.instance.producer_routes or {}
         if not self.is_bound and not existing:
             self.initial["scheduled_date"] = timezone.localdate()
 
@@ -245,25 +222,41 @@ class RouteScheduleForm(StyledModelForm):
                 self.add_error("routes", "Seleccione al menos una ruta.")
             else:
                 values["route"] = routes[0]
-                route_ids = {route.pk for route in routes}
-                if any(
-                    producer_route_ids(p) and not set(producer_route_ids(p)).intersection(route_ids)
-                    for p in values.get("producers", [])
-                ):
-                    self.add_error("producers", "Seleccione productores que pertenezcan a las rutas.")
             if values.get("route"):
-                self.instance.producer_routes = {
-                    str(p.pk): str(
-                        next(
-                            (
-                                route_id for route_id in producer_route_ids(p)
-                                if route_id in {route.pk for route in routes}
-                            ),
-                            values["route"].pk,
-                        )
-                    )
-                    for p in values.get("producers", [])
-                }
+                selected_routes = {str(route.pk) for route in routes}
+                existing_assignments = self.instance.producer_routes or {}
+                submitted_assignments = values.get("producer_routes") or {}
+                if not isinstance(submitted_assignments, dict) or any(
+                    not isinstance(producer, str) or not isinstance(route, str)
+                    for producer, route in submitted_assignments.items()
+                ):
+                    self.add_error("producer_routes", "Asigne una ruta válida a cada productor.")
+                else:
+                    try:
+                        submitted_assignments = {
+                            str(forms.UUIDField().clean(producer)): str(forms.UUIDField().clean(route))
+                            for producer, route in submitted_assignments.items()
+                        }
+                    except ValidationError as error:
+                        self.add_error("producer_routes", error)
+                    else:
+                        producer_ids = {str(producer.pk) for producer in values.get("producers", [])}
+                        if submitted_assignments and (
+                            set(submitted_assignments) != producer_ids
+                            or not set(submitted_assignments.values()) <= selected_routes
+                        ):
+                            self.add_error("producer_routes", "Cada productor debe tener una de las rutas seleccionadas.")
+                        elif submitted_assignments:
+                            self.instance.producer_routes = submitted_assignments
+                        else:
+                            self.instance.producer_routes = {
+                                str(producer.pk): (
+                                    existing_assignments.get(str(producer.pk))
+                                    if existing_assignments.get(str(producer.pk)) in selected_routes
+                                    else str(values["route"].pk)
+                                )
+                                for producer in values.get("producers", [])
+                            }
             if values.get("collection_type") and "producers" in values:
                 from .services.dispatch import incompatible_producers, producer_problem
                 incompatible = incompatible_producers(values["producers"], values["collection_type"])
@@ -473,7 +466,6 @@ class MilkReceiptForm(StyledModelForm):
         self.fields["producer"].queryset = assigned_producers(user) if user else Producer.objects.filter(active=True)
         self.fields["product"].queryset = CollectionProduct.objects.filter(active=True)
         self.fields["product"].label = "Producto recibido"
-        self.fields["producer"].widget.attrs["data-producers"] = json.dumps([{"id": str(p.pk), "route": str(p.assigned_route_id or ""), "vehicle": str(p.assigned_vehicle_id or "")} for p in self.fields["producer"].queryset])
         self.fields["vehicle"].queryset = assigned_vehicles(user) if user else Vehicle.objects.filter(active=True)
         self.fields["route"].queryset = assigned_routes(user) if user else Route.objects.filter(active=True)
         self.fields["collected_at"].input_formats = ["%Y-%m-%dT%H:%M"]

@@ -6,6 +6,7 @@ from django.core.exceptions import ValidationError
 from django.test import TestCase, RequestFactory
 from django.urls import reverse
 from django.utils import timezone
+from openpyxl import load_workbook
 from apps.accounts.models import User
 from apps.dashboard.reports import report_data
 from apps.operations.assignments import assigned_producers
@@ -32,40 +33,21 @@ class GuidedWorkflowTests(TestCase):
     def form(self, **extra):
         return ProducerForm({'fiscal_category': 'SMALL', 'name': 'Nuevo', 'products': [str(self.milk.pk)], f'price_{self.milk.pk}': '1500', **extra}, user=self.admin)
 
-    def test_driver_or_route_completes_only_unique_assignment(self):
-        for field, value in [('assigned_driver', self.driver.pk), ('assigned_route', self.route.pk)]:
-            form = self.form(**{field: str(value)})
-            self.assertTrue(form.is_valid(), form.errors)
-            producer = form.save()
-            self.assertEqual(producer.assigned_driver, self.driver)
-            self.assertEqual(producer.assigned_route, self.route)
-            self.assertEqual(producer.assigned_vehicle, self.vehicle)
-            self.assertIn(producer, assigned_producers(self.driver))
-
-    def test_ambiguous_route_not_chosen_and_mismatch_rejected(self):
-        other = Route.objects.create(name='SUR')
-        self.profile.routes.add(other)
-        Vehicle.objects.create(plate='XYZ789', driver=self.driver, route=other)
-        form = self.form(assigned_driver=str(self.driver.pk))
-        self.assertTrue(form.is_valid(), form.errors)
-        self.assertIsNone(form.instance.assigned_route)
-        self.assertIsNone(form.instance.assigned_vehicle)
-        invalid = self.form(assigned_vehicle=str(self.vehicle.pk), assigned_route=str(other.pk))
-        self.assertFalse(invalid.is_valid())
-        self.assertIn('assigned_vehicle', invalid.errors)
-
-    def test_producer_form_saves_additional_routes(self):
-        second_route = Route.objects.create(name="SUR")
-        self.profile.routes.add(second_route)
-        form = self.form(assigned_route=str(self.route.pk), additional_routes=[str(second_route.pk)])
+    def test_producer_form_has_no_route_driver_or_vehicle_assignment(self):
+        form = self.form()
         self.assertTrue(form.is_valid(), form.errors)
         producer = form.save()
-        self.assertEqual(list(producer.additional_routes.all()), [second_route])
+        self.assertNotIn("assigned_driver", form.fields)
+        self.assertNotIn("assigned_route", form.fields)
+        self.assertNotIn("assigned_vehicle", form.fields)
+        self.assertFalse(hasattr(producer, "assigned_route"))
         self.assertIn(producer, assigned_producers(self.driver))
 
-    def test_explicit_assignment_not_visible_to_other_driver(self):
+    def test_driver_profile_producer_filter_is_independent_of_routes(self):
         other = make_user(username='other', role=User.Role.DRIVER)
-        form = self.form(assigned_driver=str(self.driver.pk))
+        other_profile = DriverProfile.objects.create(user=other)
+        other_profile.producers.add(Producer.objects.create(name="Otro productor"))
+        form = self.form()
         self.assertTrue(form.is_valid(), form.errors)
         producer = form.save()
         self.assertNotIn(producer, assigned_producers(other))
@@ -79,16 +61,18 @@ class GuidedWorkflowTests(TestCase):
         self.assertEqual(vehicle.driver_phone, '300123')
         self.assertEqual(vehicle.route, self.route)
 
-    def test_excel_keeps_assignment(self):
-        form = self.form(assigned_driver=str(self.driver.pk))
+    def test_excel_round_trip_has_no_producer_route_assignment_columns(self):
+        form = self.form()
         self.assertTrue(form.is_valid(), form.errors)
-        producer = form.save()
+        form.save()
         response = export_workbook('producers')
         created, updated, errors = import_workbook(io.BytesIO(response.content), 'producers', self.admin)
         self.assertEqual((created, updated, errors), (0, 1, []))
-        producer.refresh_from_db()
-        self.assertEqual(producer.assigned_driver, self.driver)
-        self.assertEqual(producer.assigned_vehicle, self.vehicle)
+        sheet = load_workbook(io.BytesIO(response.content), read_only=True)["Productores"]
+        headers = [sheet.cell(1, column).value for column in range(1, sheet.max_column + 1)]
+        self.assertNotIn("Usuario conductor asignado", headers)
+        self.assertNotIn("Ruta asignada", headers)
+        self.assertNotIn("Placa asignada", headers)
 
     def test_mixed_trip_review_does_not_void_other_product(self):
         producer = make_producer()

@@ -103,6 +103,9 @@
 .planner-picked:not(:empty) { margin: 0 0 .67rem; max-height: 10rem; overflow-y: auto; padding: .2rem; }
 .planner-picked button { background: #227456; border-color: #227456; color: #fff; }
 .planner-picked button:hover { background: #195c44; }
+.planner-picked-item { display: flex; flex: 1 1 24rem; align-items: center; gap: .45rem; min-width: 0; }
+.planner-picked-item button { flex: 1 1 auto; }
+.planner-picked-item select { flex: 0 1 15rem; min-width: 10rem; }
 .planner-more { margin-top: .65rem; }
 .planner-notes summary { width: fit-content; font-weight: 600; cursor: pointer; color: #275b60; }
 .planner-notes label { margin: .5rem 0 0; }

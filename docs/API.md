@@ -28,11 +28,11 @@ Si el administrador configuró un ID de equipo para el conductor, incluya `X-Dev
 - `GET /api/v1/routes/`
 - `GET /api/v1/route-trips/` (recorridos propios para conductor y recolector; todos para administración)
 
-Los objetos de productor conservan `assigned_route` como ruta principal y exponen `assigned_routes` con todas las rutas asignadas.
+Los objetos de productor conservan las claves anteriores `assigned_driver`, `assigned_route`, `assigned_routes` y `assigned_vehicle` para compatibilidad con la aplicación móvil. En la configuración del conductor y el selector de recolecciones, las rutas reflejan la programación/recorrido vigente; fuera de ese contexto, las asignaciones antiguas que ya no pertenecen a la ficha del productor se devuelven vacías (`null` y `[]`).
 
 Para conductores y recolectores, los catálogos operativos se filtran por el plan del día y el recorrido en curso. Las fechas futuras se consultan en Programaciones; no habilitan el inicio hoy. Sin un plan operativo, los catálogos del día quedan vacíos.
 
-El selector de recolecciones devuelve todos los productores activos para un recorrido del usuario autenticado. Devuelve antes los que tienen `assigned_to_trip: true`, y marca los demás con `requires_review: true`. La respuesta paginada usa `count`, `next`, `previous` y `results`. Conserve el orden del servidor y siga `next` para consultar más resultados. `search` permite buscar por nombre, finca, municipio o vereda. Para los recorridos antiguos sin programación, la prioridad se basa en las asignaciones del conductor.
+El selector de recolecciones devuelve todos los productores activos para un recorrido del usuario autenticado. Devuelve antes los que tienen `assigned_to_trip: true`, y marca los demás con `requires_review: true`. La respuesta paginada usa `count`, `next`, `previous` y `results`. Conserve el orden del servidor y siga `next` para consultar más resultados. `search` permite buscar por nombre, finca, municipio o vereda. Para recorridos antiguos sin programación, el catálogo se limita a los productores incluidos explícitamente en el perfil del conductor si existe esa selección; en caso contrario, incluye los productores activos.
 
 Para abrir un recorrido, publique el turno con la placa vinculada a su ruta y conductor y registre la inspección apta de la placa. Use `POST /api/v1/route-trips/` con `{"schedule":"<uuid-plan>","route":"<uuid>","vehicle":"<uuid>","product":"<uuid>","inspection":"<uuid>"}`. El servidor verifica fecha, relaciones y disponibilidad. Los recibidos del recorrido se limitan a sus productores y producto. Cierre mediante `POST /api/v1/route-trips/<uuid>/close/` después de sincronizar la encuesta de fatiga.
 
